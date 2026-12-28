@@ -1,0 +1,41 @@
+[project]
+name = "soppsted"
+version = "0.1.0"
+description = "Open mushroom map for all of mainland Norway: habitat and fruiting models, and the map tiles behind soppsted.com"
+readme = "README.md"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
+authors = [{ name = "Sigurd Heggemsnes" }]
+requires-python = ">=3.12"
+dependencies = [
+    "geopandas>=1.2.1",
+    "httpx>=0.29.0",
+    "joblib>=1.6.0",
+    "mercantile>=1.2.1",
+    "numpy>=2.5.5",
+    "osmium>=4.4.0",
+    "pandas>=3.1.2",
+    "pillow>=13.0.0",
+    "pmtiles>=3.8.2",
+    "pyarrow>=27.0.0",
+    "pyogrio>=0.13.0",
+    "pyproj>=3.8.0",
+    "rasterio>=1.5.2",
+    "scikit-learn>=1.10.0",
+    "scipy>=1.18.1",
+    "shapely>=2.2.0",
+]
+
+[project.urls]
+Homepage = "https://soppsted.com"
+Repository = "https://github.com/heggemsnes/soppsted"
+
+[project.scripts]
+soppsted = "soppsted:main"
+
+[dependency-groups]
+dev = ["pytest>=9.0.0"]
+
+[build-system]
+requires = ["uv_build>=0.12.2,<0.13.0"]
+build-backend = "uv_build"

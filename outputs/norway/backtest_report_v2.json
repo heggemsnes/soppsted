@@ -1,0 +1,2580 @@
+{
+  "version": "2.0",
+  "extent_wgs84": [
+    4.5,
+    57.9,
+    31.3,
+    71.25
+  ],
+  "record_counts": {
+    "targets_2017_2025": {
+      "total": 22596,
+      "north_sector_lat_ge_64_2": 2595,
+      "northern_norway_lat_ge_65_5": 2362,
+      "alphaearth_missing": 0
+    },
+    "background_2017_2025": {
+      "total": 9860,
+      "north_sector_lat_ge_64_2": 1074,
+      "northern_norway_lat_ge_65_5": 933,
+      "alphaearth_missing": 0
+    },
+    "targets_2026": {
+      "total": 1975,
+      "north_sector_lat_ge_64_2": 286,
+      "northern_norway_lat_ge_65_5": 256,
+      "alphaearth_missing": 0
+    },
+    "background_2026": {
+      "total": 1398,
+      "north_sector_lat_ge_64_2": 240,
+      "northern_norway_lat_ge_65_5": 222,
+      "alphaearth_missing": 0
+    },
+    "weather_cells": 626
+  },
+  "n_targets_2017_2025": 22596,
+  "n_terrestrial_bg_2017_2025": 9860,
+  "bg_month_distribution": {
+    "6": 1100,
+    "7": 1145,
+    "8": 2251,
+    "9": 2115,
+    "10": 2066,
+    "11": 1183
+  },
+  "bg_kalk_distribution_pct": {
+    "1.0": 50.2,
+    "2.0": 10.8,
+    "3.0": 15.6,
+    "4.0": 18.0,
+    "5.0": 5.4
+  },
+  "host_classifier": {
+    "spatial_cv_accuracy": 0.415,
+    "spatial_cv_auc": {
+      "eik": 0.769,
+      "bok": 0.846,
+      "hassel": 0.811,
+      "bjork": 0.776,
+      "gran": 0.706,
+      "furu": 0.75
+    },
+    "north_spatial_cv_auc": {
+      "hassel": 0.963,
+      "bjork": 0.671,
+      "gran": 0.75,
+      "furu": 0.77
+    },
+    "n_trees": 3261,
+    "n_trees_north": 1016,
+    "model_id": "0c8e1bc81afa"
+  },
+  "habitat": {
+    "kantarell": {
+      "norwegian_name": "Kantarell",
+      "scientific_name": "Cantharellus cibarius",
+      "n_pos_2017_2025": 2803,
+      "ablation": {
+        "terrain_geology_naturskog": {
+          "spatial_20km_cv_auc": 0.59,
+          "ci95": [
+            0.571,
+            0.612
+          ],
+          "top_decile_lift": 1.38
+        },
+        "plus_dtw_losmasser": {
+          "spatial_20km_cv_auc": 0.596,
+          "ci95": [
+            0.574,
+            0.619
+          ],
+          "top_decile_lift": 1.38
+        },
+        "full_v2_with_alphaearth_hosts": {
+          "spatial_20km_cv_auc": 0.659,
+          "ci95": [
+            0.641,
+            0.679
+          ],
+          "top_decile_lift": 1.83
+        }
+      },
+      "observer_grouped_cv_auc": 0.66,
+      "observer_grouped_ci95": [
+        0.637,
+        0.681
+      ],
+      "zero_shot_agder_transfer": {
+        "n_pos": 206,
+        "auc": 0.529,
+        "ci95": [
+          0.444,
+          0.594
+        ],
+        "top_decile_lift": 1.4
+      },
+      "south_of_65_5_cv": {
+        "n_pos": 2628,
+        "n_bg": 7779,
+        "auc": 0.652,
+        "ci95": [
+          0.636,
+          0.673
+        ],
+        "top_decile_lift": 1.8
+      },
+      "northern_norway": {
+        "n_pos": 175,
+        "pooled_cv": {
+          "n_pos": 175,
+          "n_bg": 882,
+          "auc": 0.707,
+          "ci95": [
+            0.656,
+            0.76
+          ],
+          "top_decile_lift": 1.42
+        },
+        "zero_shot": {
+          "n_pos": 175,
+          "n_bg": 882,
+          "auc": 0.693,
+          "ci95": [
+            0.647,
+            0.752
+          ],
+          "top_decile_lift": 1.82
+        }
+      },
+      "top_habitat_drivers": [
+        {
+          "feature": "ngu_kalk",
+          "auc_drop": 0.0208
+        },
+        {
+          "feature": "aef_pc2",
+          "auc_drop": 0.02
+        },
+        {
+          "feature": "aef_pc7",
+          "auc_drop": 0.0157
+        },
+        {
+          "feature": "aef_pc9",
+          "auc_drop": 0.0157
+        },
+        {
+          "feature": "aef_pc8",
+          "auc_drop": 0.0095
+        },
+        {
+          "feature": "aef_pc6",
+          "auc_drop": 0.0083
+        },
+        {
+          "feature": "host_eik",
+          "auc_drop": 0.0054
+        },
+        {
+          "feature": "cell_gdd_normal",
+          "auc_drop": 0.0046
+        }
+      ]
+    },
+    "steinsopp": {
+      "norwegian_name": "Steinsopp",
+      "scientific_name": "Boletus edulis",
+      "n_pos_2017_2025": 2076,
+      "ablation": {
+        "terrain_geology_naturskog": {
+          "spatial_20km_cv_auc": 0.529,
+          "ci95": [
+            0.513,
+            0.545
+          ],
+          "top_decile_lift": 1.11
+        },
+        "plus_dtw_losmasser": {
+          "spatial_20km_cv_auc": 0.534,
+          "ci95": [
+            0.514,
+            0.55
+          ],
+          "top_decile_lift": 1.12
+        },
+        "full_v2_with_alphaearth_hosts": {
+          "spatial_20km_cv_auc": 0.592,
+          "ci95": [
+            0.568,
+            0.609
+          ],
+          "top_decile_lift": 1.5
+        }
+      },
+      "observer_grouped_cv_auc": 0.61,
+      "observer_grouped_ci95": [
+        0.595,
+        0.627
+      ],
+      "zero_shot_agder_transfer": {
+        "n_pos": 130,
+        "auc": 0.59,
+        "ci95": [
+          0.519,
+          0.651
+        ],
+        "top_decile_lift": 1.44
+      },
+      "south_of_65_5_cv": {
+        "n_pos": 1883,
+        "n_bg": 7779,
+        "auc": 0.59,
+        "ci95": [
+          0.57,
+          0.609
+        ],
+        "top_decile_lift": 1.5
+      },
+      "northern_norway": {
+        "n_pos": 193,
+        "pooled_cv": {
+          "n_pos": 193,
+          "n_bg": 882,
+          "auc": 0.607,
+          "ci95": [
+            0.552,
+            0.659
+          ],
+          "top_decile_lift": 1.55
+        },
+        "zero_shot": {
+          "n_pos": 193,
+          "n_bg": 882,
+          "auc": 0.576,
+          "ci95": [
+            0.531,
+            0.626
+          ],
+          "top_decile_lift": 1.13
+        }
+      },
+      "top_habitat_drivers": [
+        {
+          "feature": "aef_pc8",
+          "auc_drop": 0.0268
+        },
+        {
+          "feature": "naturskog_prob",
+          "auc_drop": 0.0129
+        },
+        {
+          "feature": "aef_pc3",
+          "auc_drop": 0.0086
+        },
+        {
+          "feature": "aef_pc6",
+          "auc_drop": 0.0082
+        },
+        {
+          "feature": "cell_gdd_normal",
+          "auc_drop": 0.0075
+        },
+        {
+          "feature": "host_furu",
+          "auc_drop": 0.0075
+        },
+        {
+          "feature": "host_bjork",
+          "auc_drop": 0.007
+        },
+        {
+          "feature": "aef_pc4",
+          "auc_drop": 0.0063
+        }
+      ]
+    },
+    "traktkantarell": {
+      "norwegian_name": "Traktkantarell",
+      "scientific_name": "Craterellus tubaeformis",
+      "n_pos_2017_2025": 2018,
+      "ablation": {
+        "terrain_geology_naturskog": {
+          "spatial_20km_cv_auc": 0.617,
+          "ci95": [
+            0.593,
+            0.646
+          ],
+          "top_decile_lift": 1.33
+        },
+        "plus_dtw_losmasser": {
+          "spatial_20km_cv_auc": 0.628,
+          "ci95": [
+            0.6,
+            0.657
+          ],
+          "top_decile_lift": 1.37
+        },
+        "full_v2_with_alphaearth_hosts": {
+          "spatial_20km_cv_auc": 0.723,
+          "ci95": [
+            0.702,
+            0.744
+          ],
+          "top_decile_lift": 2.01
+        }
+      },
+      "observer_grouped_cv_auc": 0.735,
+      "observer_grouped_ci95": [
+        0.717,
+        0.752
+      ],
+      "zero_shot_agder_transfer": {
+        "n_pos": 147,
+        "auc": 0.576,
+        "ci95": [
+          0.513,
+          0.649
+        ],
+        "top_decile_lift": 1.49
+      },
+      "south_of_65_5_cv": {
+        "n_pos": 1970,
+        "n_bg": 7779,
+        "auc": 0.705,
+        "ci95": [
+          0.681,
+          0.726
+        ],
+        "top_decile_lift": 1.9
+      },
+      "northern_norway": {
+        "n_pos": 48,
+        "pooled_cv": {
+          "n_pos": 48,
+          "n_bg": 882,
+          "auc": 0.854,
+          "ci95": [
+            0.807,
+            0.892
+          ],
+          "top_decile_lift": 4.17
+        },
+        "zero_shot": {
+          "n_pos": 48,
+          "n_bg": 882,
+          "auc": 0.797,
+          "ci95": [
+            0.718,
+            0.855
+          ],
+          "top_decile_lift": 3.75
+        }
+      },
+      "top_habitat_drivers": [
+        {
+          "feature": "aef_pc2",
+          "auc_drop": 0.05
+        },
+        {
+          "feature": "aef_pc9",
+          "auc_drop": 0.0347
+        },
+        {
+          "feature": "aef_pc7",
+          "auc_drop": 0.0188
+        },
+        {
+          "feature": "host_bok",
+          "auc_drop": 0.0126
+        },
+        {
+          "feature": "ngu_kalk",
+          "auc_drop": 0.0073
+        },
+        {
+          "feature": "aef_pc5",
+          "auc_drop": 0.0053
+        },
+        {
+          "feature": "host_edellauv",
+          "auc_drop": 0.0033
+        },
+        {
+          "feature": "host_eik",
+          "auc_drop": 0.0029
+        }
+      ]
+    },
+    "blek_piggsopp": {
+      "norwegian_name": "Blek piggsopp",
+      "scientific_name": "Hydnum repandum",
+      "n_pos_2017_2025": 1664,
+      "ablation": {
+        "terrain_geology_naturskog": {
+          "spatial_20km_cv_auc": 0.624,
+          "ci95": [
+            0.601,
+            0.65
+          ],
+          "top_decile_lift": 1.57
+        },
+        "plus_dtw_losmasser": {
+          "spatial_20km_cv_auc": 0.641,
+          "ci95": [
+            0.619,
+            0.663
+          ],
+          "top_decile_lift": 1.74
+        },
+        "full_v2_with_alphaearth_hosts": {
+          "spatial_20km_cv_auc": 0.709,
+          "ci95": [
+            0.69,
+            0.725
+          ],
+          "top_decile_lift": 2.39
+        }
+      },
+      "observer_grouped_cv_auc": 0.706,
+      "observer_grouped_ci95": [
+        0.688,
+        0.722
+      ],
+      "zero_shot_agder_transfer": {
+        "n_pos": 112,
+        "auc": 0.617,
+        "ci95": [
+          0.57,
+          0.66
+        ],
+        "top_decile_lift": 1.94
+      },
+      "south_of_65_5_cv": {
+        "n_pos": 1518,
+        "n_bg": 7779,
+        "auc": 0.707,
+        "ci95": [
+          0.684,
+          0.728
+        ],
+        "top_decile_lift": 2.4
+      },
+      "northern_norway": {
+        "n_pos": 146,
+        "pooled_cv": {
+          "n_pos": 146,
+          "n_bg": 882,
+          "auc": 0.723,
+          "ci95": [
+            0.672,
+            0.768
+          ],
+          "top_decile_lift": 2.32
+        },
+        "zero_shot": {
+          "n_pos": 146,
+          "n_bg": 882,
+          "auc": 0.698,
+          "ci95": [
+            0.65,
+            0.742
+          ],
+          "top_decile_lift": 1.98
+        }
+      },
+      "top_habitat_drivers": [
+        {
+          "feature": "aef_pc2",
+          "auc_drop": 0.0378
+        },
+        {
+          "feature": "aef_pc7",
+          "auc_drop": 0.0205
+        },
+        {
+          "feature": "host_bok",
+          "auc_drop": 0.0169
+        },
+        {
+          "feature": "aef_pc4",
+          "auc_drop": 0.0141
+        },
+        {
+          "feature": "aef_pc9",
+          "auc_drop": 0.0131
+        },
+        {
+          "feature": "aef_pc6",
+          "auc_drop": 0.008
+        },
+        {
+          "feature": "host_bjork",
+          "auc_drop": 0.007
+        },
+        {
+          "feature": "host_gran",
+          "auc_drop": 0.005
+        }
+      ]
+    },
+    "svart_trompetsopp": {
+      "norwegian_name": "Svart trompetsopp",
+      "scientific_name": "Craterellus cornucopioides",
+      "n_pos_2017_2025": 479,
+      "ablation": {
+        "terrain_geology_naturskog": {
+          "spatial_20km_cv_auc": 0.749,
+          "ci95": [
+            0.716,
+            0.779
+          ],
+          "top_decile_lift": 2.84
+        },
+        "plus_dtw_losmasser": {
+          "spatial_20km_cv_auc": 0.77,
+          "ci95": [
+            0.74,
+            0.796
+          ],
+          "top_decile_lift": 3.3
+        },
+        "full_v2_with_alphaearth_hosts": {
+          "spatial_20km_cv_auc": 0.8,
+          "ci95": [
+            0.778,
+            0.823
+          ],
+          "top_decile_lift": 3.59
+        }
+      },
+      "observer_grouped_cv_auc": 0.811,
+      "observer_grouped_ci95": [
+        0.786,
+        0.833
+      ],
+      "zero_shot_agder_transfer": {
+        "n_pos": 103,
+        "auc": 0.685,
+        "ci95": [
+          0.623,
+          0.737
+        ],
+        "top_decile_lift": 2.02
+      },
+      "south_of_65_5_cv": {
+        "n_pos": 474,
+        "n_bg": 7779,
+        "auc": 0.783,
+        "ci95": [
+          0.756,
+          0.805
+        ],
+        "top_decile_lift": 3.31
+      },
+      "northern_norway": {
+        "n_pos": 5,
+        "skipped": "fewer than 10 northern finds"
+      },
+      "top_habitat_drivers": [
+        {
+          "feature": "ngu_kalk",
+          "auc_drop": 0.0251
+        },
+        {
+          "feature": "naturskog_prob",
+          "auc_drop": 0.0202
+        },
+        {
+          "feature": "nibio_dtw_cm",
+          "auc_drop": 0.0191
+        },
+        {
+          "feature": "aef_pc7",
+          "auc_drop": 0.0152
+        },
+        {
+          "feature": "aef_pc8",
+          "auc_drop": 0.0113
+        },
+        {
+          "feature": "aef_pc1",
+          "auc_drop": 0.0106
+        },
+        {
+          "feature": "cell_gdd_normal",
+          "auc_drop": 0.0071
+        },
+        {
+          "feature": "host_bjork",
+          "auc_drop": 0.0039
+        }
+      ]
+    },
+    "gul_trompetsopp": {
+      "norwegian_name": "Gul trompetsopp",
+      "scientific_name": "Craterellus lutescens",
+      "n_pos_2017_2025": 811,
+      "ablation": {
+        "terrain_geology_naturskog": {
+          "spatial_20km_cv_auc": 0.698,
+          "ci95": [
+            0.657,
+            0.733
+          ],
+          "top_decile_lift": 2.72
+        },
+        "plus_dtw_losmasser": {
+          "spatial_20km_cv_auc": 0.715,
+          "ci95": [
+            0.671,
+            0.748
+          ],
+          "top_decile_lift": 2.81
+        },
+        "full_v2_with_alphaearth_hosts": {
+          "spatial_20km_cv_auc": 0.799,
+          "ci95": [
+            0.772,
+            0.822
+          ],
+          "top_decile_lift": 4.0
+        }
+      },
+      "observer_grouped_cv_auc": 0.824,
+      "observer_grouped_ci95": [
+        0.806,
+        0.842
+      ],
+      "zero_shot_agder_transfer": {
+        "n_pos": 32,
+        "auc": 0.685,
+        "ci95": [
+          0.59,
+          0.783
+        ],
+        "top_decile_lift": 1.85
+      },
+      "south_of_65_5_cv": {
+        "n_pos": 780,
+        "n_bg": 7779,
+        "auc": 0.804,
+        "ci95": [
+          0.78,
+          0.828
+        ],
+        "top_decile_lift": 3.91
+      },
+      "northern_norway": {
+        "n_pos": 31,
+        "pooled_cv": {
+          "n_pos": 31,
+          "n_bg": 882,
+          "auc": 0.625,
+          "ci95": [
+            0.47,
+            0.753
+          ],
+          "top_decile_lift": 2.24
+        },
+        "zero_shot": {
+          "n_pos": 31,
+          "n_bg": 882,
+          "auc": 0.696,
+          "ci95": [
+            0.564,
+            0.807
+          ],
+          "top_decile_lift": 3.2
+        }
+      },
+      "top_habitat_drivers": [
+        {
+          "feature": "aef_pc2",
+          "auc_drop": 0.1039
+        },
+        {
+          "feature": "ngu_kalk",
+          "auc_drop": 0.05
+        },
+        {
+          "feature": "dtm_elev",
+          "auc_drop": 0.0255
+        },
+        {
+          "feature": "host_furu",
+          "auc_drop": 0.0242
+        },
+        {
+          "feature": "aef_pc10",
+          "auc_drop": 0.012
+        },
+        {
+          "feature": "cell_gdd_normal",
+          "auc_drop": 0.0096
+        },
+        {
+          "feature": "aef_pc7",
+          "auc_drop": 0.0069
+        },
+        {
+          "feature": "host_gran",
+          "auc_drop": 0.0058
+        }
+      ]
+    },
+    "rimsopp": {
+      "norwegian_name": "Rimsopp",
+      "scientific_name": "Cortinarius caperatus",
+      "n_pos_2017_2025": 1352,
+      "ablation": {
+        "terrain_geology_naturskog": {
+          "spatial_20km_cv_auc": 0.745,
+          "ci95": [
+            0.719,
+            0.767
+          ],
+          "top_decile_lift": 2.62
+        },
+        "plus_dtw_losmasser": {
+          "spatial_20km_cv_auc": 0.749,
+          "ci95": [
+            0.724,
+            0.773
+          ],
+          "top_decile_lift": 2.76
+        },
+        "full_v2_with_alphaearth_hosts": {
+          "spatial_20km_cv_auc": 0.781,
+          "ci95": [
+            0.759,
+            0.801
+          ],
+          "top_decile_lift": 2.9
+        }
+      },
+      "observer_grouped_cv_auc": 0.787,
+      "observer_grouped_ci95": [
+        0.77,
+        0.803
+      ],
+      "zero_shot_agder_transfer": {
+        "n_pos": 79,
+        "auc": 0.674,
+        "ci95": [
+          0.613,
+          0.731
+        ],
+        "top_decile_lift": 2.41
+      },
+      "south_of_65_5_cv": {
+        "n_pos": 1098,
+        "n_bg": 7779,
+        "auc": 0.787,
+        "ci95": [
+          0.766,
+          0.808
+        ],
+        "top_decile_lift": 3.22
+      },
+      "northern_norway": {
+        "n_pos": 254,
+        "pooled_cv": {
+          "n_pos": 254,
+          "n_bg": 882,
+          "auc": 0.668,
+          "ci95": [
+            0.621,
+            0.73
+          ],
+          "top_decile_lift": 1.41
+        },
+        "zero_shot": {
+          "n_pos": 254,
+          "n_bg": 882,
+          "auc": 0.671,
+          "ci95": [
+            0.625,
+            0.738
+          ],
+          "top_decile_lift": 1.65
+        }
+      },
+      "top_habitat_drivers": [
+        {
+          "feature": "aef_pc2",
+          "auc_drop": 0.0346
+        },
+        {
+          "feature": "host_edellauv",
+          "auc_drop": 0.0164
+        },
+        {
+          "feature": "host_furu",
+          "auc_drop": 0.016
+        },
+        {
+          "feature": "dtm_elev",
+          "auc_drop": 0.0159
+        },
+        {
+          "feature": "ngu_kalk",
+          "auc_drop": 0.0089
+        },
+        {
+          "feature": "naturskog_prob",
+          "auc_drop": 0.0078
+        },
+        {
+          "feature": "host_hassel",
+          "auc_drop": 0.006
+        },
+        {
+          "feature": "aef_pc7",
+          "auc_drop": 0.0051
+        }
+      ]
+    },
+    "granmatriske": {
+      "norwegian_name": "Granmatriske",
+      "scientific_name": "Lactarius deterrimus",
+      "n_pos_2017_2025": 1475,
+      "ablation": {
+        "terrain_geology_naturskog": {
+          "spatial_20km_cv_auc": 0.653,
+          "ci95": [
+            0.624,
+            0.68
+          ],
+          "top_decile_lift": 1.73
+        },
+        "plus_dtw_losmasser": {
+          "spatial_20km_cv_auc": 0.659,
+          "ci95": [
+            0.635,
+            0.684
+          ],
+          "top_decile_lift": 1.78
+        },
+        "full_v2_with_alphaearth_hosts": {
+          "spatial_20km_cv_auc": 0.711,
+          "ci95": [
+            0.685,
+            0.74
+          ],
+          "top_decile_lift": 2.24
+        }
+      },
+      "observer_grouped_cv_auc": 0.723,
+      "observer_grouped_ci95": [
+        0.707,
+        0.742
+      ],
+      "zero_shot_agder_transfer": {
+        "n_pos": 74,
+        "auc": 0.626,
+        "ci95": [
+          0.543,
+          0.705
+        ],
+        "top_decile_lift": 1.74
+      },
+      "south_of_65_5_cv": {
+        "n_pos": 1363,
+        "n_bg": 7779,
+        "auc": 0.702,
+        "ci95": [
+          0.666,
+          0.739
+        ],
+        "top_decile_lift": 2.21
+      },
+      "northern_norway": {
+        "n_pos": 112,
+        "pooled_cv": {
+          "n_pos": 112,
+          "n_bg": 882,
+          "auc": 0.786,
+          "ci95": [
+            0.735,
+            0.829
+          ],
+          "top_decile_lift": 2.57
+        },
+        "zero_shot": {
+          "n_pos": 112,
+          "n_bg": 882,
+          "auc": 0.782,
+          "ci95": [
+            0.732,
+            0.831
+          ],
+          "top_decile_lift": 1.95
+        }
+      },
+      "top_habitat_drivers": [
+        {
+          "feature": "aef_pc2",
+          "auc_drop": 0.047
+        },
+        {
+          "feature": "host_gran",
+          "auc_drop": 0.0312
+        },
+        {
+          "feature": "ngu_kalk",
+          "auc_drop": 0.0227
+        },
+        {
+          "feature": "aef_pc10",
+          "auc_drop": 0.0137
+        },
+        {
+          "feature": "nibio_dtw_cm",
+          "auc_drop": 0.0092
+        },
+        {
+          "feature": "aef_pc8",
+          "auc_drop": 0.0054
+        },
+        {
+          "feature": "host_furu",
+          "auc_drop": 0.0044
+        },
+        {
+          "feature": "naturskog_prob",
+          "auc_drop": 0.0042
+        }
+      ]
+    },
+    "brunskrubb": {
+      "norwegian_name": "Brunskrubb",
+      "scientific_name": "Leccinum scabrum",
+      "n_pos_2017_2025": 2619,
+      "ablation": {
+        "terrain_geology_naturskog": {
+          "spatial_20km_cv_auc": 0.622,
+          "ci95": [
+            0.595,
+            0.648
+          ],
+          "top_decile_lift": 2.02
+        },
+        "plus_dtw_losmasser": {
+          "spatial_20km_cv_auc": 0.616,
+          "ci95": [
+            0.591,
+            0.644
+          ],
+          "top_decile_lift": 1.95
+        },
+        "full_v2_with_alphaearth_hosts": {
+          "spatial_20km_cv_auc": 0.664,
+          "ci95": [
+            0.64,
+            0.687
+          ],
+          "top_decile_lift": 2.26
+        }
+      },
+      "observer_grouped_cv_auc": 0.671,
+      "observer_grouped_ci95": [
+        0.651,
+        0.691
+      ],
+      "zero_shot_agder_transfer": {
+        "n_pos": 109,
+        "auc": 0.619,
+        "ci95": [
+          0.562,
+          0.674
+        ],
+        "top_decile_lift": 1.74
+      },
+      "south_of_65_5_cv": {
+        "n_pos": 2136,
+        "n_bg": 7779,
+        "auc": 0.647,
+        "ci95": [
+          0.623,
+          0.673
+        ],
+        "top_decile_lift": 2.19
+      },
+      "northern_norway": {
+        "n_pos": 483,
+        "pooled_cv": {
+          "n_pos": 483,
+          "n_bg": 882,
+          "auc": 0.657,
+          "ci95": [
+            0.609,
+            0.694
+          ],
+          "top_decile_lift": 1.63
+        },
+        "zero_shot": {
+          "n_pos": 483,
+          "n_bg": 882,
+          "auc": 0.609,
+          "ci95": [
+            0.571,
+            0.644
+          ],
+          "top_decile_lift": 1.38
+        }
+      },
+      "top_habitat_drivers": [
+        {
+          "feature": "aef_pc2",
+          "auc_drop": 0.0489
+        },
+        {
+          "feature": "aef_pc1",
+          "auc_drop": 0.0175
+        },
+        {
+          "feature": "aef_pc8",
+          "auc_drop": 0.0071
+        },
+        {
+          "feature": "host_furu",
+          "auc_drop": 0.0066
+        },
+        {
+          "feature": "aef_pc10",
+          "auc_drop": 0.0065
+        },
+        {
+          "feature": "dtm_elev",
+          "auc_drop": 0.0051
+        },
+        {
+          "feature": "aef_pc9",
+          "auc_drop": 0.0047
+        },
+        {
+          "feature": "host_hassel",
+          "auc_drop": 0.0044
+        }
+      ]
+    },
+    "rodskrubb": {
+      "norwegian_name": "Rødskrubb",
+      "scientific_name": "Leccinum versipelle",
+      "n_pos_2017_2025": 1782,
+      "ablation": {
+        "terrain_geology_naturskog": {
+          "spatial_20km_cv_auc": 0.689,
+          "ci95": [
+            0.665,
+            0.71
+          ],
+          "top_decile_lift": 2.22
+        },
+        "plus_dtw_losmasser": {
+          "spatial_20km_cv_auc": 0.689,
+          "ci95": [
+            0.664,
+            0.712
+          ],
+          "top_decile_lift": 2.27
+        },
+        "full_v2_with_alphaearth_hosts": {
+          "spatial_20km_cv_auc": 0.717,
+          "ci95": [
+            0.698,
+            0.734
+          ],
+          "top_decile_lift": 2.64
+        }
+      },
+      "observer_grouped_cv_auc": 0.724,
+      "observer_grouped_ci95": [
+        0.704,
+        0.75
+      ],
+      "zero_shot_agder_transfer": {
+        "n_pos": 50,
+        "auc": 0.721,
+        "ci95": [
+          0.649,
+          0.78
+        ],
+        "top_decile_lift": 2.56
+      },
+      "south_of_65_5_cv": {
+        "n_pos": 1340,
+        "n_bg": 7779,
+        "auc": 0.695,
+        "ci95": [
+          0.672,
+          0.718
+        ],
+        "top_decile_lift": 2.71
+      },
+      "northern_norway": {
+        "n_pos": 442,
+        "pooled_cv": {
+          "n_pos": 442,
+          "n_bg": 882,
+          "auc": 0.644,
+          "ci95": [
+            0.589,
+            0.69
+          ],
+          "top_decile_lift": 1.6
+        },
+        "zero_shot": {
+          "n_pos": 442,
+          "n_bg": 882,
+          "auc": 0.613,
+          "ci95": [
+            0.565,
+            0.663
+          ],
+          "top_decile_lift": 1.28
+        }
+      },
+      "top_habitat_drivers": [
+        {
+          "feature": "aef_pc1",
+          "auc_drop": 0.0419
+        },
+        {
+          "feature": "naturskog_prob",
+          "auc_drop": 0.0126
+        },
+        {
+          "feature": "aef_pc7",
+          "auc_drop": 0.0108
+        },
+        {
+          "feature": "cell_gdd_normal",
+          "auc_drop": 0.0097
+        },
+        {
+          "feature": "aef_pc2",
+          "auc_drop": 0.008
+        },
+        {
+          "feature": "aef_pc9",
+          "auc_drop": 0.0065
+        },
+        {
+          "feature": "aef_pc8",
+          "auc_drop": 0.0057
+        },
+        {
+          "feature": "aef_pc4",
+          "auc_drop": 0.0041
+        }
+      ]
+    },
+    "rodgul_piggsopp": {
+      "norwegian_name": "Rødgul piggsopp",
+      "scientific_name": "Hydnum rufescens",
+      "n_pos_2017_2025": 1265,
+      "ablation": {
+        "terrain_geology_naturskog": {
+          "spatial_20km_cv_auc": 0.618,
+          "ci95": [
+            0.595,
+            0.644
+          ],
+          "top_decile_lift": 1.54
+        },
+        "plus_dtw_losmasser": {
+          "spatial_20km_cv_auc": 0.625,
+          "ci95": [
+            0.601,
+            0.649
+          ],
+          "top_decile_lift": 1.49
+        },
+        "full_v2_with_alphaearth_hosts": {
+          "spatial_20km_cv_auc": 0.668,
+          "ci95": [
+            0.641,
+            0.692
+          ],
+          "top_decile_lift": 2.08
+        }
+      },
+      "observer_grouped_cv_auc": 0.693,
+      "observer_grouped_ci95": [
+        0.673,
+        0.714
+      ],
+      "zero_shot_agder_transfer": {
+        "n_pos": 82,
+        "auc": 0.599,
+        "ci95": [
+          0.505,
+          0.668
+        ],
+        "top_decile_lift": 1.81
+      },
+      "south_of_65_5_cv": {
+        "n_pos": 1185,
+        "n_bg": 7779,
+        "auc": 0.66,
+        "ci95": [
+          0.629,
+          0.685
+        ],
+        "top_decile_lift": 2.07
+      },
+      "northern_norway": {
+        "n_pos": 80,
+        "pooled_cv": {
+          "n_pos": 80,
+          "n_bg": 882,
+          "auc": 0.713,
+          "ci95": [
+            0.648,
+            0.776
+          ],
+          "top_decile_lift": 2.23
+        },
+        "zero_shot": {
+          "n_pos": 80,
+          "n_bg": 882,
+          "auc": 0.697,
+          "ci95": [
+            0.629,
+            0.758
+          ],
+          "top_decile_lift": 2.36
+        }
+      },
+      "top_habitat_drivers": [
+        {
+          "feature": "aef_pc2",
+          "auc_drop": 0.0369
+        },
+        {
+          "feature": "host_hassel",
+          "auc_drop": 0.0163
+        },
+        {
+          "feature": "host_bok",
+          "auc_drop": 0.0106
+        },
+        {
+          "feature": "host_gran",
+          "auc_drop": 0.0098
+        },
+        {
+          "feature": "naturskog_prob",
+          "auc_drop": 0.008
+        },
+        {
+          "feature": "aef_pc9",
+          "auc_drop": 0.0058
+        },
+        {
+          "feature": "cell_gdd_normal",
+          "auc_drop": 0.005
+        },
+        {
+          "feature": "dtm_elev",
+          "auc_drop": 0.0047
+        }
+      ]
+    },
+    "sandsopp": {
+      "norwegian_name": "Sandsopp",
+      "scientific_name": "Suillus variegatus",
+      "n_pos_2017_2025": 1311,
+      "ablation": {
+        "terrain_geology_naturskog": {
+          "spatial_20km_cv_auc": 0.676,
+          "ci95": [
+            0.648,
+            0.707
+          ],
+          "top_decile_lift": 2.47
+        },
+        "plus_dtw_losmasser": {
+          "spatial_20km_cv_auc": 0.685,
+          "ci95": [
+            0.658,
+            0.715
+          ],
+          "top_decile_lift": 2.44
+        },
+        "full_v2_with_alphaearth_hosts": {
+          "spatial_20km_cv_auc": 0.788,
+          "ci95": [
+            0.764,
+            0.807
+          ],
+          "top_decile_lift": 3.05
+        }
+      },
+      "observer_grouped_cv_auc": 0.795,
+      "observer_grouped_ci95": [
+        0.778,
+        0.809
+      ],
+      "zero_shot_agder_transfer": {
+        "n_pos": 63,
+        "auc": 0.757,
+        "ci95": [
+          0.7,
+          0.814
+        ],
+        "top_decile_lift": 2.83
+      },
+      "south_of_65_5_cv": {
+        "n_pos": 1115,
+        "n_bg": 7779,
+        "auc": 0.784,
+        "ci95": [
+          0.758,
+          0.807
+        ],
+        "top_decile_lift": 3.0
+      },
+      "northern_norway": {
+        "n_pos": 196,
+        "pooled_cv": {
+          "n_pos": 196,
+          "n_bg": 882,
+          "auc": 0.8,
+          "ci95": [
+            0.757,
+            0.842
+          ],
+          "top_decile_lift": 2.6
+        },
+        "zero_shot": {
+          "n_pos": 196,
+          "n_bg": 882,
+          "auc": 0.725,
+          "ci95": [
+            0.668,
+            0.777
+          ],
+          "top_decile_lift": 1.73
+        }
+      },
+      "top_habitat_drivers": [
+        {
+          "feature": "host_furu",
+          "auc_drop": 0.0689
+        },
+        {
+          "feature": "aef_pc2",
+          "auc_drop": 0.0359
+        },
+        {
+          "feature": "ngu_kalk",
+          "auc_drop": 0.0144
+        },
+        {
+          "feature": "aef_pc7",
+          "auc_drop": 0.0127
+        },
+        {
+          "feature": "host_gran",
+          "auc_drop": 0.0125
+        },
+        {
+          "feature": "aef_pc8",
+          "auc_drop": 0.0123
+        },
+        {
+          "feature": "aef_pc6",
+          "auc_drop": 0.0085
+        },
+        {
+          "feature": "dtm_slope",
+          "auc_drop": 0.004
+        }
+      ]
+    },
+    "smorsopp": {
+      "norwegian_name": "Smørsopp",
+      "scientific_name": "Suillus luteus",
+      "n_pos_2017_2025": 1384,
+      "ablation": {
+        "terrain_geology_naturskog": {
+          "spatial_20km_cv_auc": 0.6,
+          "ci95": [
+            0.567,
+            0.631
+          ],
+          "top_decile_lift": 1.76
+        },
+        "plus_dtw_losmasser": {
+          "spatial_20km_cv_auc": 0.608,
+          "ci95": [
+            0.571,
+            0.641
+          ],
+          "top_decile_lift": 1.97
+        },
+        "full_v2_with_alphaearth_hosts": {
+          "spatial_20km_cv_auc": 0.719,
+          "ci95": [
+            0.696,
+            0.739
+          ],
+          "top_decile_lift": 2.57
+        }
+      },
+      "observer_grouped_cv_auc": 0.734,
+      "observer_grouped_ci95": [
+        0.716,
+        0.751
+      ],
+      "zero_shot_agder_transfer": {
+        "n_pos": 98,
+        "auc": 0.697,
+        "ci95": [
+          0.628,
+          0.762
+        ],
+        "top_decile_lift": 2.85
+      },
+      "south_of_65_5_cv": {
+        "n_pos": 1214,
+        "n_bg": 7779,
+        "auc": 0.719,
+        "ci95": [
+          0.697,
+          0.741
+        ],
+        "top_decile_lift": 2.55
+      },
+      "northern_norway": {
+        "n_pos": 170,
+        "pooled_cv": {
+          "n_pos": 170,
+          "n_bg": 882,
+          "auc": 0.724,
+          "ci95": [
+            0.652,
+            0.763
+          ],
+          "top_decile_lift": 2.74
+        },
+        "zero_shot": {
+          "n_pos": 170,
+          "n_bg": 882,
+          "auc": 0.561,
+          "ci95": [
+            0.514,
+            0.624
+          ],
+          "top_decile_lift": 1.23
+        }
+      },
+      "top_habitat_drivers": [
+        {
+          "feature": "aef_pc8",
+          "auc_drop": 0.0726
+        },
+        {
+          "feature": "host_furu",
+          "auc_drop": 0.0275
+        },
+        {
+          "feature": "aef_pc5",
+          "auc_drop": 0.0096
+        },
+        {
+          "feature": "cell_gdd_normal",
+          "auc_drop": 0.0088
+        },
+        {
+          "feature": "host_gran",
+          "auc_drop": 0.0083
+        },
+        {
+          "feature": "aef_pc10",
+          "auc_drop": 0.008
+        },
+        {
+          "feature": "aef_pc2",
+          "auc_drop": 0.006
+        },
+        {
+          "feature": "aef_pc7",
+          "auc_drop": 0.0054
+        }
+      ]
+    },
+    "furumatriske": {
+      "norwegian_name": "Furumatriske",
+      "scientific_name": "Lactarius deliciosus",
+      "n_pos_2017_2025": 653,
+      "ablation": {
+        "terrain_geology_naturskog": {
+          "spatial_20km_cv_auc": 0.658,
+          "ci95": [
+            0.613,
+            0.685
+          ],
+          "top_decile_lift": 2.58
+        },
+        "plus_dtw_losmasser": {
+          "spatial_20km_cv_auc": 0.651,
+          "ci95": [
+            0.611,
+            0.684
+          ],
+          "top_decile_lift": 2.59
+        },
+        "full_v2_with_alphaearth_hosts": {
+          "spatial_20km_cv_auc": 0.791,
+          "ci95": [
+            0.764,
+            0.81
+          ],
+          "top_decile_lift": 4.13
+        }
+      },
+      "observer_grouped_cv_auc": 0.806,
+      "observer_grouped_ci95": [
+        0.783,
+        0.825
+      ],
+      "zero_shot_agder_transfer": {
+        "n_pos": 25,
+        "auc": 0.732,
+        "ci95": [
+          0.616,
+          0.827
+        ],
+        "top_decile_lift": 3.97
+      },
+      "south_of_65_5_cv": {
+        "n_pos": 632,
+        "n_bg": 7779,
+        "auc": 0.789,
+        "ci95": [
+          0.761,
+          0.811
+        ],
+        "top_decile_lift": 4.03
+      },
+      "northern_norway": {
+        "n_pos": 21,
+        "pooled_cv": {
+          "n_pos": 21,
+          "n_bg": 882,
+          "auc": 0.703,
+          "ci95": [
+            0.591,
+            0.8
+          ],
+          "top_decile_lift": 2.36
+        },
+        "zero_shot": {
+          "n_pos": 21,
+          "n_bg": 882,
+          "auc": 0.714,
+          "ci95": [
+            0.603,
+            0.841
+          ],
+          "top_decile_lift": 2.84
+        }
+      },
+      "top_habitat_drivers": [
+        {
+          "feature": "aef_pc2",
+          "auc_drop": 0.0331
+        },
+        {
+          "feature": "host_furu",
+          "auc_drop": 0.0287
+        },
+        {
+          "feature": "host_gran",
+          "auc_drop": 0.0285
+        },
+        {
+          "feature": "ngu_kalk",
+          "auc_drop": 0.0273
+        },
+        {
+          "feature": "aef_pc6",
+          "auc_drop": 0.0166
+        },
+        {
+          "feature": "aef_pc8",
+          "auc_drop": 0.0125
+        },
+        {
+          "feature": "aef_pc1",
+          "auc_drop": 0.0088
+        },
+        {
+          "feature": "aef_pc4",
+          "auc_drop": 0.0081
+        }
+      ]
+    },
+    "faresopp": {
+      "norwegian_name": "Fåresopp",
+      "scientific_name": "Albatrellus ovinus",
+      "n_pos_2017_2025": 632,
+      "ablation": {
+        "terrain_geology_naturskog": {
+          "spatial_20km_cv_auc": 0.785,
+          "ci95": [
+            0.757,
+            0.81
+          ],
+          "top_decile_lift": 3.05
+        },
+        "plus_dtw_losmasser": {
+          "spatial_20km_cv_auc": 0.789,
+          "ci95": [
+            0.761,
+            0.813
+          ],
+          "top_decile_lift": 3.21
+        },
+        "full_v2_with_alphaearth_hosts": {
+          "spatial_20km_cv_auc": 0.831,
+          "ci95": [
+            0.809,
+            0.852
+          ],
+          "top_decile_lift": 3.73
+        }
+      },
+      "observer_grouped_cv_auc": 0.838,
+      "observer_grouped_ci95": [
+        0.823,
+        0.852
+      ],
+      "zero_shot_agder_transfer": {
+        "n_pos": 44,
+        "auc": 0.719,
+        "ci95": [
+          0.635,
+          0.807
+        ],
+        "top_decile_lift": 2.03
+      },
+      "south_of_65_5_cv": {
+        "n_pos": 626,
+        "n_bg": 7779,
+        "auc": 0.819,
+        "ci95": [
+          0.797,
+          0.839
+        ],
+        "top_decile_lift": 3.34
+      },
+      "northern_norway": {
+        "n_pos": 6,
+        "skipped": "fewer than 10 northern finds"
+      },
+      "top_habitat_drivers": [
+        {
+          "feature": "aef_pc2",
+          "auc_drop": 0.1386
+        },
+        {
+          "feature": "dtm_elev",
+          "auc_drop": 0.0279
+        },
+        {
+          "feature": "host_gran",
+          "auc_drop": 0.009
+        },
+        {
+          "feature": "aef_pc5",
+          "auc_drop": 0.0075
+        },
+        {
+          "feature": "naturskog_prob",
+          "auc_drop": 0.0053
+        },
+        {
+          "feature": "cell_gdd_normal",
+          "auc_drop": 0.0038
+        },
+        {
+          "feature": "aef_pc10",
+          "auc_drop": 0.0037
+        },
+        {
+          "feature": "host_barskog",
+          "auc_drop": 0.0029
+        }
+      ]
+    },
+    "blomkalsopp": {
+      "norwegian_name": "Blomkålsopp",
+      "scientific_name": "Sparassis crispa",
+      "n_pos_2017_2025": 272,
+      "ablation": {
+        "terrain_geology_naturskog": {
+          "spatial_20km_cv_auc": 0.745,
+          "ci95": [
+            0.707,
+            0.792
+          ],
+          "top_decile_lift": 3.38
+        },
+        "plus_dtw_losmasser": {
+          "spatial_20km_cv_auc": 0.755,
+          "ci95": [
+            0.718,
+            0.795
+          ],
+          "top_decile_lift": 3.49
+        },
+        "full_v2_with_alphaearth_hosts": {
+          "spatial_20km_cv_auc": 0.792,
+          "ci95": [
+            0.753,
+            0.828
+          ],
+          "top_decile_lift": 4.11
+        }
+      },
+      "observer_grouped_cv_auc": 0.825,
+      "observer_grouped_ci95": [
+        0.797,
+        0.853
+      ],
+      "zero_shot_agder_transfer": {
+        "n_pos": 64,
+        "auc": 0.679,
+        "ci95": [
+          0.598,
+          0.74
+        ],
+        "top_decile_lift": 2.63
+      },
+      "south_of_65_5_cv": {
+        "n_pos": 272,
+        "n_bg": 7779,
+        "auc": 0.77,
+        "ci95": [
+          0.728,
+          0.804
+        ],
+        "top_decile_lift": 4.0
+      },
+      "northern_norway": {
+        "n_pos": 0,
+        "skipped": "fewer than 10 northern finds"
+      },
+      "top_habitat_drivers": [
+        {
+          "feature": "aef_pc1",
+          "auc_drop": 0.0396
+        },
+        {
+          "feature": "ngu_kalk",
+          "auc_drop": 0.0319
+        },
+        {
+          "feature": "nibio_dtw_cm",
+          "auc_drop": 0.0116
+        },
+        {
+          "feature": "cell_gdd_normal",
+          "auc_drop": 0.0116
+        },
+        {
+          "feature": "aef_pc8",
+          "auc_drop": 0.0115
+        },
+        {
+          "feature": "aef_pc9",
+          "auc_drop": 0.0105
+        },
+        {
+          "feature": "aef_pc2",
+          "auc_drop": 0.0098
+        },
+        {
+          "feature": "aef_pc10",
+          "auc_drop": 0.006
+        }
+      ]
+    }
+  },
+  "timing_2024_2025": {
+    "kantarell": {
+      "in_season_auc_pheno_only": 0.538,
+      "in_season_auc_full_v2": 0.582,
+      "year_quality_concordance_pheno": 0.485,
+      "year_quality_concordance_full": 0.604,
+      "week_shift_concordance_pheno": 0.606,
+      "week_shift_concordance_full": 0.58,
+      "zero_shot_agder_year_concordance": 0.602,
+      "zero_shot_agder_week_concordance": 0.578
+    },
+    "steinsopp": {
+      "in_season_auc_pheno_only": 0.61,
+      "in_season_auc_full_v2": 0.654,
+      "year_quality_concordance_pheno": 0.502,
+      "year_quality_concordance_full": 0.613,
+      "week_shift_concordance_pheno": 0.719,
+      "week_shift_concordance_full": 0.708,
+      "zero_shot_agder_year_concordance": 0.692,
+      "zero_shot_agder_week_concordance": 0.741
+    },
+    "traktkantarell": {
+      "in_season_auc_pheno_only": 0.538,
+      "in_season_auc_full_v2": 0.578,
+      "year_quality_concordance_pheno": 0.408,
+      "year_quality_concordance_full": 0.579,
+      "week_shift_concordance_pheno": 0.612,
+      "week_shift_concordance_full": 0.614,
+      "zero_shot_agder_year_concordance": 0.565,
+      "zero_shot_agder_week_concordance": 0.595
+    },
+    "blek_piggsopp": {
+      "in_season_auc_pheno_only": 0.565,
+      "in_season_auc_full_v2": 0.552,
+      "year_quality_concordance_pheno": 0.482,
+      "year_quality_concordance_full": 0.544,
+      "week_shift_concordance_pheno": 0.628,
+      "week_shift_concordance_full": 0.57,
+      "zero_shot_agder_year_concordance": 0.542,
+      "zero_shot_agder_week_concordance": 0.544
+    },
+    "svart_trompetsopp": {
+      "in_season_auc_pheno_only": 0.588,
+      "in_season_auc_full_v2": 0.641,
+      "year_quality_concordance_pheno": 0.438,
+      "year_quality_concordance_full": 0.628,
+      "week_shift_concordance_pheno": 0.686,
+      "week_shift_concordance_full": 0.682,
+      "zero_shot_agder_year_concordance": 0.648,
+      "zero_shot_agder_week_concordance": 0.7
+    },
+    "gul_trompetsopp": {
+      "in_season_auc_pheno_only": 0.584,
+      "in_season_auc_full_v2": 0.588,
+      "year_quality_concordance_pheno": 0.468,
+      "year_quality_concordance_full": 0.544,
+      "week_shift_concordance_pheno": 0.662,
+      "week_shift_concordance_full": 0.638,
+      "zero_shot_agder_year_concordance": 0.562,
+      "zero_shot_agder_week_concordance": 0.688
+    },
+    "rimsopp": {
+      "in_season_auc_pheno_only": 0.63,
+      "in_season_auc_full_v2": 0.627,
+      "year_quality_concordance_pheno": 0.53,
+      "year_quality_concordance_full": 0.567,
+      "week_shift_concordance_pheno": 0.738,
+      "week_shift_concordance_full": 0.689,
+      "zero_shot_agder_year_concordance": 0.532,
+      "zero_shot_agder_week_concordance": 0.641
+    },
+    "granmatriske": {
+      "in_season_auc_pheno_only": 0.617,
+      "in_season_auc_full_v2": 0.646,
+      "year_quality_concordance_pheno": 0.486,
+      "year_quality_concordance_full": 0.584,
+      "week_shift_concordance_pheno": 0.719,
+      "week_shift_concordance_full": 0.703,
+      "zero_shot_agder_year_concordance": 0.639,
+      "zero_shot_agder_week_concordance": 0.701
+    },
+    "brunskrubb": {
+      "in_season_auc_pheno_only": 0.599,
+      "in_season_auc_full_v2": 0.629,
+      "year_quality_concordance_pheno": 0.506,
+      "year_quality_concordance_full": 0.618,
+      "week_shift_concordance_pheno": 0.695,
+      "week_shift_concordance_full": 0.679,
+      "zero_shot_agder_year_concordance": 0.64,
+      "zero_shot_agder_week_concordance": 0.71
+    },
+    "rodskrubb": {
+      "in_season_auc_pheno_only": 0.591,
+      "in_season_auc_full_v2": 0.594,
+      "year_quality_concordance_pheno": 0.494,
+      "year_quality_concordance_full": 0.565,
+      "week_shift_concordance_pheno": 0.681,
+      "week_shift_concordance_full": 0.628,
+      "zero_shot_agder_year_concordance": 0.625,
+      "zero_shot_agder_week_concordance": 0.634
+    },
+    "rodgul_piggsopp": {
+      "in_season_auc_pheno_only": 0.586,
+      "in_season_auc_full_v2": 0.615,
+      "year_quality_concordance_pheno": 0.438,
+      "year_quality_concordance_full": 0.594,
+      "week_shift_concordance_pheno": 0.676,
+      "week_shift_concordance_full": 0.646,
+      "zero_shot_agder_year_concordance": 0.586,
+      "zero_shot_agder_week_concordance": 0.614
+    },
+    "sandsopp": {
+      "in_season_auc_pheno_only": 0.637,
+      "in_season_auc_full_v2": 0.635,
+      "year_quality_concordance_pheno": 0.548,
+      "year_quality_concordance_full": 0.56,
+      "week_shift_concordance_pheno": 0.729,
+      "week_shift_concordance_full": 0.694,
+      "zero_shot_agder_year_concordance": 0.603,
+      "zero_shot_agder_week_concordance": 0.741
+    },
+    "smorsopp": {
+      "in_season_auc_pheno_only": 0.634,
+      "in_season_auc_full_v2": 0.63,
+      "year_quality_concordance_pheno": 0.549,
+      "year_quality_concordance_full": 0.549,
+      "week_shift_concordance_pheno": 0.753,
+      "week_shift_concordance_full": 0.697,
+      "zero_shot_agder_year_concordance": 0.615,
+      "zero_shot_agder_week_concordance": 0.695
+    },
+    "furumatriske": {
+      "in_season_auc_pheno_only": 0.614,
+      "in_season_auc_full_v2": 0.63,
+      "year_quality_concordance_pheno": 0.482,
+      "year_quality_concordance_full": 0.55,
+      "week_shift_concordance_pheno": 0.713,
+      "week_shift_concordance_full": 0.678,
+      "zero_shot_agder_year_concordance": 0.64,
+      "zero_shot_agder_week_concordance": 0.733
+    },
+    "faresopp": {
+      "in_season_auc_pheno_only": 0.59,
+      "in_season_auc_full_v2": 0.597,
+      "year_quality_concordance_pheno": 0.469,
+      "year_quality_concordance_full": 0.563,
+      "week_shift_concordance_pheno": 0.691,
+      "week_shift_concordance_full": 0.645,
+      "zero_shot_agder_year_concordance": 0.523,
+      "zero_shot_agder_week_concordance": 0.655
+    },
+    "blomkalsopp": {
+      "in_season_auc_pheno_only": 0.569,
+      "in_season_auc_full_v2": 0.558,
+      "year_quality_concordance_pheno": 0.426,
+      "year_quality_concordance_full": 0.521,
+      "week_shift_concordance_pheno": 0.669,
+      "week_shift_concordance_full": 0.605,
+      "zero_shot_agder_year_concordance": 0.523,
+      "zero_shot_agder_week_concordance": 0.567
+    }
+  },
+  "timing_northern_norway": {
+    "all_species": {
+      "zero_shot_2017_2025": {
+        "n_finds": 2357,
+        "year": 0.494,
+        "week": 0.73
+      },
+      "pooled_model_2024_2025": {
+        "n_finds": 459,
+        "year": 0.57,
+        "week": 0.678
+      }
+    },
+    "kantarell": {
+      "zero_shot_2017_2025": {
+        "n_finds": 175,
+        "year": 0.513,
+        "week": 0.698
+      },
+      "pooled_model_2024_2025": {
+        "n_finds": 34,
+        "year": 0.632,
+        "week": 0.613
+      }
+    },
+    "steinsopp": {
+      "zero_shot_2017_2025": {
+        "n_finds": 192,
+        "year": 0.531,
+        "week": 0.779
+      },
+      "pooled_model_2024_2025": {
+        "n_finds": 48,
+        "year": 0.578,
+        "week": 0.802
+      }
+    },
+    "traktkantarell": {
+      "zero_shot_2017_2025": {
+        "n_finds": 47,
+        "year": 0.479,
+        "week": 0.711
+      },
+      "pooled_model_2024_2025": {
+        "n_finds": 17,
+        "year": 0.515,
+        "week": 0.604
+      }
+    },
+    "blek_piggsopp": {
+      "zero_shot_2017_2025": {
+        "n_finds": 146,
+        "year": 0.443,
+        "week": 0.693
+      },
+      "pooled_model_2024_2025": {
+        "n_finds": 22,
+        "year": 0.523,
+        "week": 0.706
+      }
+    },
+    "svart_trompetsopp": {
+      "zero_shot_2017_2025": {
+        "n_finds": 5,
+        "year": null,
+        "week": null
+      },
+      "pooled_model_2024_2025": {
+        "n_finds": 0,
+        "year": null,
+        "week": null
+      }
+    },
+    "gul_trompetsopp": {
+      "zero_shot_2017_2025": {
+        "n_finds": 31,
+        "year": 0.556,
+        "week": 0.8
+      },
+      "pooled_model_2024_2025": {
+        "n_finds": 7,
+        "year": null,
+        "week": null
+      }
+    },
+    "rimsopp": {
+      "zero_shot_2017_2025": {
+        "n_finds": 252,
+        "year": 0.453,
+        "week": 0.736
+      },
+      "pooled_model_2024_2025": {
+        "n_finds": 39,
+        "year": 0.564,
+        "week": 0.693
+      }
+    },
+    "granmatriske": {
+      "zero_shot_2017_2025": {
+        "n_finds": 111,
+        "year": 0.48,
+        "week": 0.764
+      },
+      "pooled_model_2024_2025": {
+        "n_finds": 23,
+        "year": 0.652,
+        "week": 0.797
+      }
+    },
+    "brunskrubb": {
+      "zero_shot_2017_2025": {
+        "n_finds": 483,
+        "year": 0.512,
+        "week": 0.699
+      },
+      "pooled_model_2024_2025": {
+        "n_finds": 99,
+        "year": 0.545,
+        "week": 0.608
+      }
+    },
+    "rodskrubb": {
+      "zero_shot_2017_2025": {
+        "n_finds": 442,
+        "year": 0.477,
+        "week": 0.684
+      },
+      "pooled_model_2024_2025": {
+        "n_finds": 92,
+        "year": 0.554,
+        "week": 0.62
+      }
+    },
+    "rodgul_piggsopp": {
+      "zero_shot_2017_2025": {
+        "n_finds": 80,
+        "year": 0.625,
+        "week": 0.735
+      },
+      "pooled_model_2024_2025": {
+        "n_finds": 11,
+        "year": 0.568,
+        "week": 0.65
+      }
+    },
+    "sandsopp": {
+      "zero_shot_2017_2025": {
+        "n_finds": 196,
+        "year": 0.474,
+        "week": 0.806
+      },
+      "pooled_model_2024_2025": {
+        "n_finds": 29,
+        "year": 0.621,
+        "week": 0.763
+      }
+    },
+    "smorsopp": {
+      "zero_shot_2017_2025": {
+        "n_finds": 170,
+        "year": 0.501,
+        "week": 0.815
+      },
+      "pooled_model_2024_2025": {
+        "n_finds": 26,
+        "year": 0.654,
+        "week": 0.83
+      }
+    },
+    "furumatriske": {
+      "zero_shot_2017_2025": {
+        "n_finds": 21,
+        "year": 0.405,
+        "week": 0.792
+      },
+      "pooled_model_2024_2025": {
+        "n_finds": 8,
+        "year": null,
+        "week": null
+      }
+    },
+    "faresopp": {
+      "zero_shot_2017_2025": {
+        "n_finds": 6,
+        "year": null,
+        "week": null
+      },
+      "pooled_model_2024_2025": {
+        "n_finds": 4,
+        "year": null,
+        "week": null
+      }
+    },
+    "blomkalsopp": {
+      "zero_shot_2017_2025": {
+        "n_finds": 0,
+        "year": null,
+        "week": null
+      },
+      "pooled_model_2024_2025": {
+        "n_finds": 0,
+        "year": null,
+        "week": null
+      }
+    }
+  },
+  "top_timing_drivers": [
+    {
+      "feature": "photoperiod_hrs",
+      "auc_drop": 0.0235
+    },
+    {
+      "feature": "gdd_rel_normal",
+      "auc_drop": 0.0229
+    },
+    {
+      "feature": "species_idx",
+      "auc_drop": 0.0121
+    },
+    {
+      "feature": "humus_28d",
+      "auc_drop": 0.0087
+    },
+    {
+      "feature": "humus_21d",
+      "auc_drop": 0.0077
+    },
+    {
+      "feature": "pet_14d",
+      "auc_drop": 0.0075
+    },
+    {
+      "feature": "tm_lapse_21d",
+      "auc_drop": 0.0065
+    },
+    {
+      "feature": "rr_45d",
+      "auc_drop": 0.0048
+    },
+    {
+      "feature": "tm_14d_z",
+      "auc_drop": 0.0047
+    },
+    {
+      "feature": "tm_lapse_7d",
+      "auc_drop": 0.0043
+    },
+    {
+      "feature": "humus_min_14d",
+      "auc_drop": 0.0042
+    },
+    {
+      "feature": "root_28d_z",
+      "auc_drop": 0.0037
+    }
+  ],
+  "prospective_2026_frozen": {
+    "kantarell": {
+      "northern_norway": {
+        "habitat": {
+          "n_pos": 31,
+          "n_bg": 222,
+          "auc": 0.735,
+          "ci95": [
+            0.642,
+            0.817
+          ],
+          "top_decile_lift": 2.2
+        },
+        "timing": {
+          "n_finds": 31,
+          "year": 0.702,
+          "week": 0.575
+        }
+      },
+      "n_2026_finds": 244,
+      "habitat_auc": 0.706,
+      "habitat_ci95": [
+        0.669,
+        0.743
+      ],
+      "habitat_top_decile_lift": 2.04,
+      "timing_year_concordance": 0.514,
+      "timing_week_concordance": 0.575
+    },
+    "steinsopp": {
+      "northern_norway": {
+        "habitat": {
+          "n_pos": 11,
+          "n_bg": 222,
+          "auc": 0.696,
+          "ci95": [
+            0.569,
+            0.775
+          ],
+          "top_decile_lift": 0.0
+        },
+        "timing": {
+          "n_finds": 11,
+          "year": 0.75,
+          "week": 0.462
+        }
+      },
+      "n_2026_finds": 194,
+      "habitat_auc": 0.603,
+      "habitat_ci95": [
+        0.561,
+        0.647
+      ],
+      "habitat_top_decile_lift": 1.03,
+      "timing_year_concordance": 0.607,
+      "timing_week_concordance": 0.707
+    },
+    "traktkantarell": {
+      "northern_norway": {
+        "n_pos": 8
+      },
+      "n_2026_finds": 139,
+      "habitat_auc": 0.794,
+      "habitat_ci95": [
+        0.755,
+        0.831
+      ],
+      "habitat_top_decile_lift": 3.37,
+      "timing_year_concordance": 0.509,
+      "timing_week_concordance": 0.649
+    },
+    "blek_piggsopp": {
+      "northern_norway": {
+        "habitat": {
+          "n_pos": 15,
+          "n_bg": 222,
+          "auc": 0.839,
+          "ci95": [
+            0.763,
+            0.906
+          ],
+          "top_decile_lift": 3.29
+        },
+        "timing": {
+          "n_finds": 15,
+          "year": 0.783,
+          "week": 0.608
+        }
+      },
+      "n_2026_finds": 122,
+      "habitat_auc": 0.721,
+      "habitat_ci95": [
+        0.676,
+        0.764
+      ],
+      "habitat_top_decile_lift": 2.38,
+      "timing_year_concordance": 0.539,
+      "timing_week_concordance": 0.582
+    },
+    "svart_trompetsopp": {
+      "northern_norway": {
+        "n_pos": 0
+      },
+      "n_2026_finds": 20,
+      "habitat_auc": 0.851,
+      "habitat_ci95": [
+        0.781,
+        0.908
+      ],
+      "habitat_top_decile_lift": 5.49,
+      "timing_year_concordance": 0.525,
+      "timing_week_concordance": 0.67
+    },
+    "gul_trompetsopp": {
+      "northern_norway": {
+        "n_pos": 4
+      },
+      "n_2026_finds": 45,
+      "habitat_auc": 0.83,
+      "habitat_ci95": [
+        0.772,
+        0.887
+      ],
+      "habitat_top_decile_lift": 3.98,
+      "timing_year_concordance": 0.561,
+      "timing_week_concordance": 0.712
+    },
+    "rimsopp": {
+      "northern_norway": {
+        "habitat": {
+          "n_pos": 21,
+          "n_bg": 222,
+          "auc": 0.815,
+          "ci95": [
+            0.737,
+            0.883
+          ],
+          "top_decile_lift": 3.24
+        },
+        "timing": {
+          "n_finds": 21,
+          "year": 0.786,
+          "week": 0.531
+        }
+      },
+      "n_2026_finds": 113,
+      "habitat_auc": 0.847,
+      "habitat_ci95": [
+        0.808,
+        0.882
+      ],
+      "habitat_top_decile_lift": 4.05,
+      "timing_year_concordance": 0.637,
+      "timing_week_concordance": 0.631
+    },
+    "granmatriske": {
+      "northern_norway": {
+        "habitat": {
+          "n_pos": 17,
+          "n_bg": 222,
+          "auc": 0.611,
+          "ci95": [
+            0.504,
+            0.747
+          ],
+          "top_decile_lift": 1.76
+        },
+        "timing": {
+          "n_finds": 16,
+          "year": 0.734,
+          "week": 0.598
+        }
+      },
+      "n_2026_finds": 162,
+      "habitat_auc": 0.692,
+      "habitat_ci95": [
+        0.651,
+        0.734
+      ],
+      "habitat_top_decile_lift": 2.47,
+      "timing_year_concordance": 0.586,
+      "timing_week_concordance": 0.673
+    },
+    "brunskrubb": {
+      "northern_norway": {
+        "habitat": {
+          "n_pos": 51,
+          "n_bg": 222,
+          "auc": 0.689,
+          "ci95": [
+            0.604,
+            0.772
+          ],
+          "top_decile_lift": 2.1
+        },
+        "timing": {
+          "n_finds": 51,
+          "year": 0.706,
+          "week": 0.578
+        }
+      },
+      "n_2026_finds": 234,
+      "habitat_auc": 0.666,
+      "habitat_ci95": [
+        0.633,
+        0.722
+      ],
+      "habitat_top_decile_lift": 1.91,
+      "timing_year_concordance": 0.627,
+      "timing_week_concordance": 0.691
+    },
+    "rodskrubb": {
+      "northern_norway": {
+        "habitat": {
+          "n_pos": 51,
+          "n_bg": 222,
+          "auc": 0.795,
+          "ci95": [
+            0.694,
+            0.851
+          ],
+          "top_decile_lift": 2.29
+        },
+        "timing": {
+          "n_finds": 51,
+          "year": 0.691,
+          "week": 0.636
+        }
+      },
+      "n_2026_finds": 148,
+      "habitat_auc": 0.775,
+      "habitat_ci95": [
+        0.733,
+        0.822
+      ],
+      "habitat_top_decile_lift": 3.98,
+      "timing_year_concordance": 0.63,
+      "timing_week_concordance": 0.671
+    },
+    "rodgul_piggsopp": {
+      "northern_norway": {
+        "n_pos": 8
+      },
+      "n_2026_finds": 85,
+      "habitat_auc": 0.754,
+      "habitat_ci95": [
+        0.698,
+        0.806
+      ],
+      "habitat_top_decile_lift": 3.63,
+      "timing_year_concordance": 0.562,
+      "timing_week_concordance": 0.642
+    },
+    "sandsopp": {
+      "northern_norway": {
+        "habitat": {
+          "n_pos": 18,
+          "n_bg": 222,
+          "auc": 0.832,
+          "ci95": [
+            0.758,
+            0.906
+          ],
+          "top_decile_lift": 3.33
+        },
+        "timing": {
+          "n_finds": 18,
+          "year": 0.917,
+          "week": 0.706
+        }
+      },
+      "n_2026_finds": 157,
+      "habitat_auc": 0.844,
+      "habitat_ci95": [
+        0.795,
+        0.884
+      ],
+      "habitat_top_decile_lift": 4.06,
+      "timing_year_concordance": 0.666,
+      "timing_week_concordance": 0.759
+    },
+    "smorsopp": {
+      "northern_norway": {
+        "habitat": {
+          "n_pos": 18,
+          "n_bg": 222,
+          "auc": 0.785,
+          "ci95": [
+            0.632,
+            0.878
+          ],
+          "top_decile_lift": 3.89
+        },
+        "timing": {
+          "n_finds": 18,
+          "year": 0.806,
+          "week": 0.646
+        }
+      },
+      "n_2026_finds": 167,
+      "habitat_auc": 0.713,
+      "habitat_ci95": [
+        0.659,
+        0.761
+      ],
+      "habitat_top_decile_lift": 3.28,
+      "timing_year_concordance": 0.645,
+      "timing_week_concordance": 0.738
+    },
+    "furumatriske": {
+      "northern_norway": {
+        "n_pos": 3
+      },
+      "n_2026_finds": 50,
+      "habitat_auc": 0.816,
+      "habitat_ci95": [
+        0.748,
+        0.876
+      ],
+      "habitat_top_decile_lift": 5.19,
+      "timing_year_concordance": 0.525,
+      "timing_week_concordance": 0.641
+    },
+    "faresopp": {
+      "northern_norway": {
+        "n_pos": 0
+      },
+      "n_2026_finds": 44,
+      "habitat_auc": 0.894,
+      "habitat_ci95": [
+        0.845,
+        0.923
+      ],
+      "habitat_top_decile_lift": 5.42,
+      "timing_year_concordance": 0.506,
+      "timing_week_concordance": 0.756
+    },
+    "blomkalsopp": {
+      "northern_norway": {
+        "n_pos": 0
+      },
+      "n_2026_finds": 51,
+      "habitat_auc": 0.893,
+      "habitat_ci95": [
+        0.854,
+        0.932
+      ],
+      "habitat_top_decile_lift": 5.88,
+      "timing_year_concordance": 0.436,
+      "timing_week_concordance": 0.601
+    }
+  }
+}

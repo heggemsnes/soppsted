@@ -1,0 +1,28 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Downloaded sources, caches and trained models. All of it can be made again.
+data/
+
+# Generated maps. Only the three small JSON files are kept.
+outputs/*
+!outputs/norway/
+outputs/norway/*
+!outputs/norway/norway_manifest.json
+!outputs/norway/backtest_report_v2.json
+!outputs/norway/trails_stats.json
+
+# The website: build output, and what web/scripts/sync-data.sh puts in place
+.blood/
+.wrangler/
+web/target/
+web/dist/
+web/content/
+web/public/data/
+
+.DS_Store
+.design-exploration/

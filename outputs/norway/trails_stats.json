@@ -1,0 +1,21 @@
+{
+  "features": {
+    "road_major": 126374,
+    "marked": 139524,
+    "track": 132972,
+    "road_local": 884080,
+    "path": 363457,
+    "parking": 36435
+  },
+  "features_total": 1682842,
+  "trail_km": {
+    "marked": 61239,
+    "path": 88095,
+    "track": 46159
+  },
+  "added_from_turrutebasen": {
+    "marked": 39394,
+    "path": 2105
+  },
+  "trail_vertices": 7223363
+}
