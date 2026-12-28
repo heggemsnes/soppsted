@@ -1,0 +1,15 @@
+/// The static site builder: pages, copy and the build entry point.
+Package {
+    name: "sopp_site"
+    src: "."
+    entry: "sopp_site.main"
+    deps: [
+        Dep { name: "web", caps: [] }
+        Dep { name: "web_build", caps: [.Fs, .Stdio] }
+        Dep { name: "soppsted", caps: [] }
+        Dep { name: "sopp_island", caps: [] }
+    ]
+    // .Env is only for the command line arguments.
+    caps: [.Fs, .Stdio, .Env]
+    test_caps: []
+}

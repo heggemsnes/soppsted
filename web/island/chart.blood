@@ -1,0 +1,106 @@
+/// The season as one thin curve with a needle on the chosen day. `panel.js` lets it be dragged; the
+/// slider under it is for the keyboard and for screen readers.
+namespace sopp_island
+
+const W: f64 = 312.0
+const H: f64 = 72.0
+const TOP: f64 = 5.0
+/// The month names are below this line.
+const FLOOR: f64 = 54.0
+
+/// Upper end of the scale: at least 1.5 so a dead season looks flat instead of dramatic.
+priv fn scale_top(peak: f64) -> f64 { std.f64.max(peak, 1.5) }
+
+priv fn x_at(day: u64, days: u64) -> f64 { if days < 2 { 0.0 } else { W * day.to_f64() / (days - 1).to_f64() } }
+
+priv fn y_at(value: f64, top: f64) -> f64 { TOP + (FLOOR - TOP) * (1.0 - value / top) }
+
+priv fn px(x: f64) -> str { std.text.fmt_f64_fixed(x, 1) }
+
+priv fn curve_path(sr: soppsted.national.Cut, species: u64, class: soppsted.MoistureClass, top: f64) -> str {
+    let d = ""
+    for i in 0..sr.days { d.push("${if i == 0 { "M" } else { "L" }}${px(x_at(i, sr.days))} ${px(y_at(sr.at(species, class, i), top))}") }
+    d
+}
+
+priv fn line(class: str, x1: f64, y1: f64, x2: f64, y2: f64, mut v: web.View<Msg>) {
+    v.svg_line { v =>
+        v.class(class)
+        v.attr("x1", px(x1)); v.attr("y1", px(y1)); v.attr("x2", px(x2)); v.attr("y2", px(y2))
+    }
+}
+
+priv fn label(x: f64, y: f64, anchor: str, text: str, mut v: web.View<Msg>) {
+    v.svg_text { v =>
+        v.attr("x", px(x)); v.attr("y", px(y)); v.attr("text-anchor", anchor)
+        v.text(text)
+    }
+}
+
+/// Each month where it starts in a season, the first and last day in the short forecast.
+priv fn date_labels(dates: Vec<std.time.Date>, mut v: web.View<Msg>) {
+    let days = dates.len()
+    if days <= 31 {
+        label(0.0, H - 3.0, "start", soppsted.text.short_date(dates[0]), mut v)
+        label(W, H - 3.0, "end", soppsted.text.short_date(dates[days - 1]), mut v)
+        return
+    }
+    for i in 0..days {
+        if dates[i].day.to_i64() == 1 { label(x_at(i, days), H - 3.0, "start", soppsted.text.month_abbr(dates[i]), mut v) }
+    }
+}
+
+/// `rev` lets the reconciler skip the whole static layer while the day changes.
+priv fn curve_rev(s: State, sr: soppsted.national.Cut) -> u64 {
+    let run = match sr.run { .Year(y) => y, .Timeline(t) => t.index() }
+    let kept = if s.has_seed { 1 } else { 0 }
+    1 + s.species + 1000 * (s.shown_class().index() + 4 * (run + 10_000 * (sr.cell + 10_000 * (kept + 2 * s.country.species.len()))))
+}
+
+pub fn draw_curve(s: State, sr: soppsted.national.Cut, mut v: web.View<Msg>) {
+    let dates = s.country.run_dates(sr.run)
+    if sr.days == 0 || dates.len() != sr.days { return }
+    let class = s.shown_class()
+    let day = std.num.min(s.moment.day, sr.days - 1)
+    let peak = 0.0
+    for i in 0..sr.days { peak = std.f64.max(peak, sr.at(s.species, class, i)) }
+    let top = scale_top(peak)
+    let now = sr.at(s.species, class, day)
+    v.div { v =>
+        v.class("curve")
+        // What panel.js needs to turn a position into a day.
+        v.data("days", "${sr.days}")
+        v.svg("0 0 312 72") { v =>
+            v.aria_hidden()
+            v.svg_g { v =>
+                v.key("curve")
+                v.rev(curve_rev(s, sr))
+                let path = curve_path(sr, s.species, class, top)
+                v.svg_path_with("${path}L${px(W)} ${px(FLOOR)}L0 ${px(FLOOR)}Z") { v => v.class("curve__fill") }
+                line("curve__normal", 0.0, y_at(1.0, top), W, y_at(1.0, top), mut v)
+                v.svg_path_with(path) { v => v.class("curve__line") }
+                line("curve__floor", 0.0, FLOOR, W, FLOOR, mut v)
+                date_labels(dates, mut v)
+            }
+            v.svg_g { v =>
+                v.key("needle")
+                line("curve__needle", x_at(day, sr.days), 0.0, x_at(day, sr.days), FLOOR, mut v)
+                v.svg_circle { v =>
+                    v.class("curve__dot")
+                    v.attr("cx", px(x_at(day, sr.days))); v.attr("cy", px(y_at(now, top))); v.attr("r", "4.5")
+                }
+            }
+        }
+        v.input { v =>
+            v.type_attr("range")
+            v.class("curve__range")
+            v.attr("min", "0")
+            v.attr("max", "${sr.days - 1}")
+            v.attr("step", "1")
+            v.aria_label("Dato på sesongkurven")
+            v.aria("valuetext", "${soppsted.text.long_date(dates[day])}, ${times(now)} normalt")
+            v.value_prop("$day")
+            v.on_input(.Day)
+        }
+    }
+}

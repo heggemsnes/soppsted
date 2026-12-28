@@ -1,0 +1,13 @@
+namespace soppsted
+
+test "slugs and indices lead back to where they came from" {
+    for s in ALL_SEASONS { assert Season.from_slug(s.slug()) == .Some(s) }
+    for i in 0..CLASS_COUNT { assert MoistureClass.from_index(i).index() == i }
+    assert MoistureClass.from_index(9) == .WetSeep
+    assert Season.from_slug("spring") is .None
+}
+
+test "a slug cannot hold a separator" {
+    assert is_slug("blek_piggsopp") && is_slug("art-17")
+    for bad in ["", "Kantarell", "kant|arell", "a,b", "a\tb", "blåsopp"] { assert !is_slug(bad) }
+}

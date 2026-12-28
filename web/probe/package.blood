@@ -1,0 +1,10 @@
+/// Test-only wasm32 build of the domain, so the tests can compare it with the map script.
+Package {
+    name: "sopp_probe"
+    src: "."
+    entry: "sopp_probe.root"
+    deps: [Dep { name: "soppsted", caps: [] }]
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["probe_*"] }
+}

@@ -1,0 +1,84 @@
+/// The `bw_*` ABI that `blood-dom.js` calls. Handles are boxed `IslandHost`s.
+namespace sopp_island
+
+@export("bw_open")
+pub fn bw_open(init: [u8]) -> u64 {
+    std.hot.box_new(web.IslandHost.new<State, Msg>(init_state(std.text.from_utf8_lossy(init))))
+}
+
+@export("bw_close")
+pub fn bw_close(handle: u64) -> u32 {
+    if std.hot.try_box_drop<web.IslandHost<State, Msg>>(handle) { 1 } else { 0 }
+}
+
+priv fn view_of(s: State) -> web.View<Msg> {
+    let v = web.View.new<Msg>()
+    draw(s, mut v)
+    v
+}
+
+@export("bw_mount")
+pub fn bw_mount(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<web.IslandHost<State, Msg>>(handle) else { return 0 }
+    start(h.state, mut h.cmds)
+    let n = h.mount(view_of(h.state), mut out)
+    let _ = std.hot.try_box_put<web.IslandHost<State, Msg>>(handle, move h)
+    n
+}
+
+@export("bw_resume")
+pub fn bw_resume(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<web.IslandHost<State, Msg>>(handle) else { return 0 }
+    start(h.state, mut h.cmds)
+    let n = h.resume(view_of(h.state), mut out)
+    let _ = std.hot.try_box_put<web.IslandHost<State, Msg>>(handle, move h)
+    n
+}
+
+@export("bw_event")
+pub fn bw_event(handle: u64, slot: u32, payload: [u8], mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<web.IslandHost<State, Msg>>(handle) else { return 0 }
+    let n: u32 = 0
+    if h.binding_at(slot) is .Some((msg, kind)) {
+        h.cmds.clear()
+        on(mut h.state, msg, web.Event.text(kind, std.text.from_utf8_lossy(payload)), mut h.cmds)
+        n = h.commit(view_of(h.state), mut out)
+    }
+    let _ = std.hot.try_box_put<web.IslandHost<State, Msg>>(handle, move h)
+    n
+}
+
+@export("bw_notify")
+pub fn bw_notify(handle: u64, kind: u32, req_id: u32, payload: [u8], mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<web.IslandHost<State, Msg>>(handle) else { return 0 }
+    h.cmds.clear()
+    on_host(mut h.state, kind.to_u8(), req_id, std.text.from_utf8_lossy(payload), mut h.cmds)
+    let n = h.commit(view_of(h.state), mut out)
+    let _ = std.hot.try_box_put<web.IslandHost<State, Msg>>(handle, move h)
+    n
+}
+
+@export("bw_flush")
+pub fn bw_flush(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<web.IslandHost<State, Msg>>(handle) else { return 0 }
+    let n = h.flush(mut out)
+    let _ = std.hot.try_box_put<web.IslandHost<State, Msg>>(handle, move h)
+    n
+}
+
+/// Build entry. Touches every export so the linker keeps them.
+@export("bw_root")
+pub fn root(flag: u32) -> u32 {
+    if flag == 0x4257_4f50 {
+        let empty: [u8; 1] = ['0']
+        let scratch: [u8; 64] = [0u8; 64]
+        let h = bw_open(empty)
+        let _ = bw_mount(h, mut scratch)
+        let _ = bw_resume(h, mut scratch)
+        let _ = bw_event(h, 0, empty, mut scratch)
+        let _ = bw_notify(h, 0, 0, empty, mut scratch)
+        let _ = bw_flush(h, mut scratch)
+        let _ = bw_close(h)
+    }
+    0x4257_4f50
+}

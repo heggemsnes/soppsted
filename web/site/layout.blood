@@ -1,0 +1,121 @@
+/// Shared head, header and footer.
+namespace sopp_site
+
+/// URLs every page needs. Hashed asset names are only known after registration.
+pub struct Links {
+    pub css: str
+    pub wasm: str
+    /// MapLibre's own styles, for the map page.
+    pub map_css: str
+    pub panel: str
+    pub bridge: str
+    /// Absolute, since Facebook and others fetch it from outside.
+    pub share_image: str
+}
+
+const SHARE_TEXT: str = "Soppsted. Åpent soppkart for hele Norge."
+
+pub fn page_head(title: str, description: str, canonical: str, links: Links) -> web.Head {
+    let h = web.Head.new(title)
+    h.description = description.clone()
+    h.canonical = canonical.clone()
+    h.theme_color = "#e8e6e0"
+    h.color_scheme = "light"
+    // The sheet on a phone reaches down to the edge of the screen.
+    h.viewport = "width=device-width, initial-scale=1, viewport-fit=cover"
+    // Our Content-Security-Policy refuses inline scripts, so do not emit any.
+    h.strict_csp = true
+    h.favicon_svg("/favicon.svg")
+    h.links.push(web.LinkTag { rel: "apple-touch-icon", href: "/apple-touch-icon.png", sizes: "180x180" })
+    h.preload_font("/fonts/archivo-latin-wght-normal.woff2")
+    h.stylesheet(links.css)
+    h.og = web.OgMeta {
+        title: title.clone(),
+        description: description.clone(),
+        site_name: "Soppsted",
+        kind: "website",
+        locale: "nb_NO",
+        url: canonical.clone(),
+        image: links.share_image.clone(),
+        image_type: "image/png",
+        image_width: "1200",
+        image_height: "630",
+        image_alt: SHARE_TEXT,
+    }
+    h.twitter = web.TwitterMeta {
+        card: "summary_large_image",
+        title: title.clone(),
+        description: description.clone(),
+        image: links.share_image.clone(),
+        image_alt: SHARE_TEXT,
+    }
+    h
+}
+
+pub fn finish(move head: web.Head, v: web.View<web.NoMsg>, body_class: str) -> web.Document {
+    let d = web.Document.from_view(move head, v)
+    d.lang = "nb"
+    d.body_class = body_class.clone()
+    d
+}
+
+priv fn nav_link(href: str, label: str, here: str, mut v: web.View<web.NoMsg>) {
+    v.a(href) { v =>
+        if href == here { v.aria("current", "page") }
+        v.text(label)
+    }
+}
+
+/// A red T, as on the marked trails, that is also a mushroom.
+pub fn draw_brand(mut v: web.View<web.NoMsg>) {
+    v.a("/") { v =>
+        v.class("brand")
+        v.svg("0 0 40 40") { v =>
+            v.aria_hidden()
+            v.svg_path("M2 18C2 9.8 9.6 5 20 5s18 4.8 18 13v2.5H2zM15 20.5h10V38H15z")
+        }
+        v.span { v => v.text("Soppsted") }
+    }
+}
+
+pub fn draw_header(here: str, mut v: web.View<web.NoMsg>) {
+    v.a("#innhold") { v => v.class("skip"); v.text("Hopp til innholdet") }
+    v.header { v =>
+        v.class("top")
+        draw_brand(mut v)
+        v.nav { v =>
+            v.aria_label("Hovedmeny")
+            nav_link("/", "Kart", here, mut v)
+            nav_link("/metode/", "Metode", here, mut v)
+            nav_link("/personvern/", "Personvern", here, mut v)
+        }
+    }
+}
+
+/// Safety notice. It must be on every page that talks about mushrooms.
+pub fn draw_safety(mut v: web.View<web.NoMsg>) {
+    v.p { v =>
+        v.class("safety")
+        v.strong { v => v.text("Aldri bruk Soppsted til å avgjøre om en sopp er spiselig. ") }
+        v.text("Få funnene dine sjekket i ")
+        v.a("https://digitalsoppkontroll.no/") { v => v.text("Digital soppkontroll") }
+        v.text(" før du spiser dem.")
+    }
+}
+
+pub fn draw_footer(mut v: web.View<web.NoMsg>) {
+    v.footer { v =>
+        v.class("site-foot")
+        draw_safety(mut v)
+        v.p { v =>
+            v.class("fine")
+            v.text("Laget med soppkjærlighet · ")
+            v.a("https://github.com/heggemsnes/soppsted") { v => v.attr("target", "_blank"); v.attr("rel", "noopener"); v.text("GitHub") }
+            v.text(" · ")
+            v.a("https://kult.design/") { v => v.attr("target", "_blank"); v.attr("rel", "noopener"); v.text("Kult Byrå") }
+        }
+    }
+}
+
+pub fn para(text: str, mut v: web.View<web.NoMsg>) { v.p { v => v.text(text) } }
+pub fn heading(text: str, mut v: web.View<web.NoMsg>) { v.h2 { v => v.text(text) } }

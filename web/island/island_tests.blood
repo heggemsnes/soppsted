@@ -1,0 +1,717 @@
+namespace sopp_island_tests
+
+const NAMES: str = "kantarell:Kantarell:Cantharellus cibarius,steinsopp:Steinsopp:Boletus edulis,traktkantarell:Traktkantarell:Craterellus tubaeformis,blek_piggsopp:Blek piggsopp:Hydnum repandum,svart_trompetsopp:Svart trompetsopp:Craterellus cornucopioides,gul_trompetsopp:Gul trompetsopp:Craterellus lutescens,rimsopp:Rimsopp:Cortinarius caperatus,granmatriske:Granmatriske:Lactarius deterrimus"
+
+/// The eight launch species, then made-up ones up to `count`.
+priv fn catalog(count: u64) -> Vec<soppsted.Species> {
+    let known = NAMES.split(",")
+    let out: Vec<soppsted.Species> = []
+    for i in 0..count {
+        let f = if i < known.len() { known[i].split(":") } else { "art_$i:Østersart $i:Species $i".split(":") }
+        out.push(soppsted.Species {
+            slug: f[0].clone(), name: f[1].clone(), scientific: f[2].clone(),
+            detectability: 0.80, season_start_doy: 165, season_end_doy: 315,
+        })
+    }
+    out
+}
+
+/// Weather cells in Oslomarka, Søndeled and Tromsø.
+const PLACES: [(f64, f64); 3] = [(60.02, 10.72), (58.82, 9.12), (69.73, 18.9)]
+/// Days in every season, from 11 September.
+const DAYS: u64 = 19
+/// Days in the forecast, from 20 December 2026.
+const AHEAD: u64 = 10
+
+/// A manifest for the three places with 2024, 2025, 2026 and a forecast, and grids for them, where the
+/// index in cell `k` is `base + 3k + class`, and a quarter.
+priv struct Data { list: Vec<soppsted.Species>, base: u64, made: str }
+
+priv fn data(base: u64) -> Data { Data { list: catalog(8), base, made: "2026-12-20T06:00:00+00:00" } }
+
+priv fn season_json(year: u64) -> str {
+    let dates = std.text.join(["\"$year-09-${11 + i}\"" for i in 0..DAYS], ",")
+    let trained = if year < 2026 { "true" } else { "false" }
+    "\"$year\":{\"file\":\"timing_$year.bin\",\"dates\":[$dates],\"trained_on_year\":$trained}"
+}
+
+priv fn Data.manifest(d: Data) -> str {
+    let live = std.text.join(["\"2026-12-${20 + i}\"" for i in 0..AHEAD], ",")
+    let lat = std.text.join(["${p.0}" for p in PLACES], ",")
+    let lon = std.text.join(["${p.1}" for p in PLACES], ",")
+    "{\"generated_at\":\"${d.made}\",\"species\":${std.json.encode(d.list)},\"timelines\":{\"live_9d\":{\"file\":\"live.bin\",\"dates\":[$live]}},\"daily_seasons\":{${season_json(2024)},${season_json(2025)},${season_json(2026)}},\"bookmarks\":{\"Hele Norge\":[15.0,65.0,5.0],\"Oslomarka\":[10.72,60.02,10.2],\"Tromsø\":[18.95,69.65,10.0]},\"weather_cells\":{\"id\":[0,1,2],\"lat\":[$lat],\"lon\":[$lon],\"alt\":[332,140,90]}}"
+}
+
+priv fn Data.country(d: Data) -> soppsted.national.Country {
+    soppsted.national.parse(d.manifest()) ?? soppsted.national.Country.empty()
+}
+
+priv fn Data.grid(d: Data, days: u64) -> soppsted.national.Grid fails { soppsted.national.Invalid } {
+    let b = std.bytes.Bytes.new()
+    b.push_str("SCTG")
+    for n in [1u64, 3, d.list.len(), soppsted.CLASS_COUNT, days] { b.push_u32_le(n.to_u32()) }
+    for cell in 0..3u64 {
+        for _ in 0..d.list.len() {
+            for class in 0..soppsted.CLASS_COUNT {
+                for _ in 0..days { b.push_byte(((d.base + 3 * cell + class) * 40 % 240 + 10).to_u8()) }
+            }
+        }
+    }
+    // 40.5 mm, 80 %, 70 %, 11.5 °C, no frost and no snow.
+    for _ in 0..3 * days {
+        b.push_u16_le(405)
+        b.push_byte(80)
+        b.push_byte(70)
+        b.push_u16_le(115)
+        b.push_u16_le(0)
+    }
+    soppsted.national.parse_grid(b)?
+}
+
+priv fn Data.seed(d: Data) -> str fails { soppsted.national.Invalid } {
+    sopp_island.seed(d.country(), d.grid(DAYS)?) ?? ""
+}
+
+/// What the map script would answer to one `run|cells` in `data-sopp-cells`.
+priv fn Data.answer(d: Data, asked: str) -> str {
+    let f = asked.split("|")
+    if f.len() != 2 { return "" }
+    let .Some(run) = soppsted.national.Run.from_key(f[0]) else { return "" }
+    let out: Vec<str> = []
+    try {
+        let grid = d.grid(if f[0] == "live_9d" { AHEAD } else { DAYS })?
+        for c in f[1].split(",") {
+            if grid.cut(run, std.num.parse_u64(c)?) is .Some(one) { out.push(one.encode().split("|")[1].clone()) }
+        }
+    } catch {
+        soppsted.national.Invalid { .. } => return "",
+        std.Overflow { .. } => return "",
+        std.Malformed { .. } => return "",
+    }
+    "${f[0]}|${std.text.join(out, ";")}"
+}
+
+priv fn send(mut s: sopp_island.State, move msg: sopp_island.Msg, payload: str) -> web.Cmds<sopp_island.Msg> {
+    let cmds = web.Cmds.new<sopp_island.Msg>()
+    sopp_island.on(mut s, msg, web.Event.text(web.EVENT_CHANGE, payload), mut cmds)
+    cmds
+}
+
+priv fn host(mut s: sopp_island.State, kind: u8, req: u32, payload: str) -> web.Cmds<sopp_island.Msg> {
+    let cmds = web.Cmds.new<sopp_island.Msg>()
+    sopp_island.on_host(mut s, kind, req, payload, mut cmds)
+    cmds
+}
+
+priv fn html(s: sopp_island.State) -> str {
+    let v = web.View.new<sopp_island.Msg>()
+    sopp_island.draw(s, mut v)
+    v.render_html(.Static)
+}
+
+priv fn count_cmd(c: web.Cmds<sopp_island.Msg>, kind: u8) -> u64 {
+    let n: u64 = 0
+    for i in 0..c.host.len() { if c.host[i].kind == kind { n += 1 } }
+    n
+}
+
+/// Sends a message, and then the weather cells it made the island ask for.
+priv fn send_all(mut s: sopp_island.State, move msg: sopp_island.Msg, payload: str, d: Data) -> web.Cmds<sopp_island.Msg> {
+    let cmds = send(mut s, move msg, payload)
+    let asked = attr_sent(cmds, "data-sopp-cells")
+    if !asked.is_empty() { for one in asked.split(";") { let _ = send(mut s, .Series, d.answer(one)) } }
+    cmds
+}
+
+/// The page with its diary and manifest in place.
+priv fn ready_with(d: Data) -> sopp_island.State fails { soppsted.national.Invalid } {
+    let s = sopp_island.init_state(d.seed()?)
+    let _ = host(mut s, web.HOST_STORAGE, sopp_island.LOAD_DIARY, "")
+    let _ = send_all(mut s, .Country, d.manifest(), d)
+    s
+}
+
+priv fn ready() -> sopp_island.State fails { soppsted.national.Invalid } { ready_with(data(1))? }
+
+/// The value a document attribute was set to, or nothing.
+priv fn attr_sent(c: web.Cmds<sopp_island.Msg>, name: str) -> str {
+    for i in 0..c.host.len() {
+        if c.host[i].kind != web.CMD_SET_DOC_ATTR { continue }
+        let text = std.text.from_utf8_lossy(c.host[i].payload)
+        if text.starts_with("$name\n") { return text.replace("$name\n", "") }
+    }
+    ""
+}
+
+/// Whether a document attribute was taken away: the command then holds the name alone.
+priv fn attr_removed(c: web.Cmds<sopp_island.Msg>, name: str) -> bool {
+    for i in 0..c.host.len() {
+        if c.host[i].kind == web.CMD_SET_DOC_ATTR && std.text.from_utf8_lossy(c.host[i].payload) == name { return true }
+    }
+    false
+}
+
+priv fn rule_sent(c: web.Cmds<sopp_island.Msg>) -> str { attr_sent(c, "data-sopp-filter") }
+
+const FOREST: str = "59.98,10.75,1,2,130,4,310,120,0.981,14,62,40,81,30,5,9,20,77"
+
+test "the seed alone renders real numbers, the place and the curve" {
+    let s = sopp_island.init_state(data(1).seed()?)
+    let page = html(s)
+    assert page.contains("2,25×") && page.contains("Svært gode forhold") && page.contains("41 mm regn 14 d") || page.contains("40 mm regn 14 d")
+    assert page.contains("Vær nær Oslomarka")
+    assert page.contains("19. sep. 2026") && page.contains("Modellen har ikke lært av noen funn fra 2026")
+    assert page.contains("curve__line")
+    assert page.contains("Granmatriske")
+    assert s.view_attr() == "kantarell|2026|8"
+}
+
+test "start reads the diary and tells the map what to show" {
+    let s = ready()?
+    let cmds = web.Cmds.new<sopp_island.Msg>()
+    sopp_island.start(s, mut cmds)
+    // Everything else comes from the map script.
+    assert count_cmd(cmds, web.CMD_FETCH) == 0
+    assert count_cmd(cmds, web.CMD_STORAGE_GET) == 1
+    // The filter and the view.
+    assert count_cmd(cmds, web.CMD_SET_DOC_ATTR) == 2
+}
+
+test "species and day change the view and stay inside the loaded data" {
+    let s = ready()?
+    let _ = send(mut s, .ToggleSpecies, "")
+    assert s.species_open
+    let _ = send(mut s, .Species(4), "")
+    assert s.species == 4 && !s.species_open
+    let _ = send(mut s, .Species(99), "")
+    assert s.species == 4
+    let _ = send(mut s, .Day, "3")
+    assert s.moment.day == 3
+    let _ = send(mut s, .Day, "5000")
+    assert s.moment.day == 18
+}
+
+test "the date field, the arrows and the presets go through the years" {
+    let d = data(1)
+    let s = ready()?
+    let asked = send(mut s, .Date, "2024-09-15")
+    assert attr_sent(asked, "data-sopp-view") == "kantarell|2024|4"
+    // Only the one year is asked for.
+    assert attr_sent(asked, "data-sopp-cells") == "2024|0"
+    assert html(s).contains("Henter været")
+    let _ = send(mut s, .Series, d.answer("2024|0"))
+    assert html(s).contains("2,25×") && html(s).contains("Modellen har lært av funn fra 2024")
+    let _ = send(mut s, .Step(true), "")
+    assert s.view_attr() == "kantarell|2024|5"
+    // From the last day of one season to the first of the next.
+    let _ = send(mut s, .Date, "2024-09-29")
+    let _ = send(mut s, .Step(true), "")
+    assert s.view_attr() == "kantarell|2025|0"
+    let _ = send(mut s, .Autumn(2025), "")
+    assert s.view_attr() == "kantarell|2025|8"
+    // What is here is kept, so going back asks for nothing.
+    assert attr_sent(send(mut s, .Autumn(2024), ""), "data-sopp-cells").is_empty()
+    // A half-typed year changes nothing.
+    let _ = send(mut s, .Date, "0202-09-15")
+    assert s.view_attr() == "kantarell|2024|8"
+}
+
+test "a date without a map shows the closest one, and says so" {
+    let s = ready()?
+    let _ = send(mut s, .Date, "2026-03-01")
+    assert html(s).contains("Vi har ikke kart for 1. mars 2026")
+    let _ = send(mut s, .Autumn(2026), "")
+    assert s.missed_date.is_none() && s.view_attr() == "kantarell|2026|8"
+}
+
+test "the forecast in winter says the season is over, and leads back to autumn" {
+    let d = data(6)
+    let s = ready_with(d)?
+    let _ = send_all(mut s, .Now, "", d)
+    assert s.view_attr() == "kantarell|live_9d|0"
+    // Base 6 and class 1 is 40 * 7 % 240 + 10 fortieths.
+    assert html(s).contains("1,25×") && html(s).contains("Varselet gjelder fra i dag")
+    let nothing = "00".repeat(8 * 4 * AHEAD + 8 * AHEAD)
+    let _ = send(mut s, .Series, "live_9d|0=$nothing")
+    let page = html(s)
+    assert page.contains("utenfor soppsesongen") && page.contains("Se høst 2026") && page.contains("Ingen frukting")
+}
+
+test "a failed download keeps the embedded place, and a retry brings the rest" {
+    let d = data(1)
+    let s = sopp_island.init_state(d.seed()?)
+    let _ = send(mut s, .Country, "")
+    assert s.load == .Failed
+    // The embedded season survives, and the list of patches says what is wrong instead of waiting.
+    assert html(s).contains("2,25×") && html(s).contains("Skogdataene kunne ikke hentes") && html(s).contains("Prøv igjen")
+    let again = send(mut s, .Retry, "")
+    assert attr_sent(again, "data-sopp-retry") == "1" && s.load == .Partial
+    let _ = send_all(mut s, .Country, d.manifest(), d)
+    assert s.load == .Ready
+    assert html(s).contains("2,25×")
+    // Weather cells that do not fit the manifest are never shown.
+    let _ = send(mut s, .Autumn(2025), "")
+    let _ = send(mut s, .Series, "2025|0=00")
+    assert s.load == .Failed && s.series.len() == 1
+    assert html(s).contains("Værdataene kunne ikke hentes")
+}
+
+test "the weather follows the map, from Søndeled to Tromsø" {
+    let d = data(1)
+    let s = ready()?
+    assert html(s).contains("Vær nær Oslomarka") && html(s).contains("under 1 km unna, 332 moh.")
+    let moved = send_all(mut s, .Moved, "58.761,9.075,10.6,", d)
+    assert attr_sent(moved, "data-sopp-cells") == "2026|1"
+    // Not close to a bookmark in this manifest.
+    assert html(s).contains("Vær nær 58,76° N, 9,07° Ø") || html(s).contains("Vær nær 58,76° N, 9,08° Ø")
+    assert html(s).contains("5,25×") && html(s).contains("7 km unna, 140 moh.")
+    let _ = send_all(mut s, .Moved, "69.65,18.95,10,", d)
+    assert html(s).contains("Vær nær Tromsø") && html(s).contains("2,25×")
+    // A name from the search goes first, and may hold a comma.
+    let _ = send(mut s, .Moved, "69.65,18.95,13,Prestvannet, Tromsø")
+    assert s.place_text() == "Prestvannet, Tromsø" && s.place.zoom == 13.0
+    // Known cells are not asked for again.
+    assert attr_sent(send(mut s, .Moved, "58.761,9.075,10.6,"), "data-sopp-cells").is_empty()
+    let _ = send(mut s, .Moved, "tull")
+    assert s.place.at.lat == 58.761
+}
+
+test "newer data replaces the embedded cell without an empty moment" {
+    let old = data(1)
+    let new = data(2)
+    new.made = "2026-12-21T06:00:00+00:00"
+    let s = sopp_island.init_state(old.seed()?)
+    let asked = send(mut s, .Country, new.manifest())
+    assert attr_sent(asked, "data-sopp-cells") == "2026|0"
+    assert html(s).contains("2,25×")
+    let _ = send(mut s, .Series, new.answer("2026|0"))
+    assert html(s).contains("3,25×") && s.series.len() == 1
+}
+
+test "the report starts with the verdict and follows species and date" {
+    let d = data(1)
+    let s = ready()?
+    let _ = send(mut s, .Picked, "$FOREST,24,12,64,1")
+    let page = html(s)
+    assert s.page == .Spot && page.contains("Tilbake til kart")
+    // The strip stays on top.
+    assert page.find("id=\"art-button\"")? < page.find("Tilbake til kart")?
+    assert page.contains("Topp 38 % i Norge") && page.contains("Brukbart kantarellsted")
+    let facts: [str; 7] = ["Forhold 19. sep.", "3,25× normalt", "64\u{a0}%\u{a0}gran · 24\u{a0}%\u{a0}furu · 12\u{a0}%\u{a0}lauv", "Fuktig søkk", "mye", "~120 m", "310 moh."]
+    for f in facts { assert page.contains(f) }
+    // The three best of the eight, best first.
+    let best = page.split("Passer best her")[1].split("</ol>")[0].clone()
+    let (one, two, three) = (best.find("Traktkantarell")?, best.find("Granmatriske")?, best.find("Kantarell")?)
+    assert one < two && two < three && best.contains("Topp 19 %") && !best.contains("Steinsopp")
+
+    let _ = send(mut s, .Species(2), "")
+    assert html(s).contains("Topp 19 % i Norge") && html(s).contains("Godt traktkantarellsted")
+    let _ = send(mut s, .Species(1), "")
+    assert html(s).contains("Under middels i Norge") && html(s).contains("Lite egnet steinsoppsted")
+    let asked = send_all(mut s, .Autumn(2024), "", d)
+    assert attr_sent(asked, "data-sopp-cells") == "2024|0"
+    assert s.page == .Spot && html(s).contains("Forhold 19. sep.") && html(s).contains("3,25× normalt")
+    let back = send(mut s, .Back, "")
+    assert s.pick is .None && s.page == .Overview && attr_removed(back, "data-sopp-pick")
+}
+
+test "the words fit names of one and two words" {
+    assert sopp_island.spot_words("kantarell", 94.0) == "Svært godt kantarellsted"
+    assert sopp_island.spot_words("blek piggsopp", 80.0) == "Godt sted for blek piggsopp"
+    assert sopp_island.rank_text(99.9) == "Topp 1 % i Norge"
+}
+
+test "water and unmapped ground are named as such" {
+    let s = ready()?
+    let _ = send(mut s, .Picked, "59.99,10.75,0")
+    assert html(s).contains("Ikke skog her") && !html(s).contains("Passer best her")
+    let _ = send(mut s, .Picked, "59.99,10.75,-1")
+    assert html(s).contains("Ukjent mark")
+}
+
+test "a trip from the open report is saved with what the model said" {
+    let s = ready()?
+    let _ = send(mut s, .Picked, FOREST)
+    let opened = send(mut s, .OpenForm, "")
+    assert attr_sent(opened, "data-sopp-form") == "open"
+    let form = html(s)
+    assert form.contains("role=\"dialog\"") && form.contains("59,98000° N, 10,75000° Ø")
+    assert form.contains("Soppsted vurderte stedet til Topp 38 % og 3,25× denne dagen.")
+    assert form.contains("Modellen har ikke lært av noen funn fra 2026") && form.contains("Mengde")
+    let _ = send(mut s, .FormName, "  Bekkedalen ")
+    let _ = send(mut s, .FormNote, "Under gran")
+    let _ = send(mut s, .FormAmount(.Plenty), "")
+    let saved = send(mut s, .Save, "")
+    assert count_cmd(saved, web.CMD_STORAGE_SET) == 1 && count_cmd(saved, web.CMD_STORAGE_GET) == 1
+    assert attr_sent(saved, "data-sopp-spots") == "59.980000,10.750000,1,Bekkedalen"
+    assert s.book.visits.len() == 1 && s.form is .None && s.pick is .None && s.page == .Diary
+    let x = s.book.visits[0]
+    assert x.name == "Bekkedalen" && x.note == "Under gran" && x.amount == .Some(.Plenty) && x.species == "kantarell"
+    let page = html(s)
+    assert page.contains("Kantarell, rikelig funn") && page.contains("Topp 38 % og 3,25×") && page.contains("Dagbok (1)")
+    assert page.contains("0 av 1 funn var på steder")
+    // What the browser stored is read back and compared.
+    let _ = host(mut s, web.HOST_STORAGE, sopp_island.CHECK_DIARY, soppsted.diary.encode_book(s.book))
+    assert !s.diary_unsaved
+    let _ = host(mut s, web.HOST_STORAGE, sopp_island.CHECK_DIARY, "")
+    assert html(s).contains("Nettleseren lagret ikke dagboken")
+}
+
+test "an empty trip has no amount, and another year loads only that year" {
+    let d = data(1)
+    let s = ready()?
+    let _ = send(mut s, .Picked, FOREST)
+    let _ = send(mut s, .OpenForm, "")
+    let _ = send(mut s, .FormFound(false), "")
+    let _ = send(mut s, .FormSpecies, "traktkantarell")
+    let asked = send(mut s, .FormDate, "2025-09-20")
+    assert attr_sent(asked, "data-sopp-cells") == "2025|0"
+    assert html(s).contains("Henter været for denne dagen") && html(s).contains("Modellen har lært av funn fra 2025") && !html(s).contains("Mengde")
+    let _ = send(mut s, .Series, d.answer("2025|0"))
+    assert html(s).contains("Topp 19 % og 3,25× denne dagen")
+    // The map behind stays where it was.
+    assert s.view_attr() == "kantarell|2026|8"
+    let _ = send(mut s, .FormDate, "2019-09-20")
+    assert html(s).contains("Vi har ikke kart for denne datoen")
+    let _ = send(mut s, .FormDate, "2025-09-20")
+    let _ = send(mut s, .Save, "")
+    assert s.book.visits[0].amount is .None && html(s).contains("Traktkantarell, bomtur")
+}
+
+test "pointing at the map hides the form, and brings it back with the place" {
+    let s = ready()?
+    let _ = send(mut s, .OpenForm, "")
+    assert html(s).contains("Ikke valgt ennå")
+    let refused = send(mut s, .Save, "")
+    assert count_cmd(refused, web.CMD_STORAGE_SET) == 0 && html(s).contains("Velg hvor du var")
+    assert attr_sent(send(mut s, .Point, ""), "data-sopp-form") == "pointing"
+    assert html(s).contains("Trykk på stedet i kartet") && !html(s).contains("role=\"dialog\"")
+    let back = send(mut s, .Picked, FOREST)
+    assert attr_sent(back, "data-sopp-form") == "open"
+    assert html(s).contains("59,98000° N") && html(s).contains("Topp 38 %")
+    // The visitor's own position answers in the same way, or with why it could not be found.
+    let _ = send(mut s, .Point, "")
+    let _ = send(mut s, .StopPointing, "")
+    let locate = send(mut s, .Locate, "")
+    assert attr_sent(locate, "data-sopp-locate") == "1" && html(s).contains("Finner posisjonen din")
+    let _ = send(mut s, .NotLocated, "Fant ikke posisjonen din.")
+    assert html(s).contains("Fant ikke posisjonen din.") && !html(s).contains("Finner posisjonen din")
+    let closed = send(mut s, .CloseForm, "")
+    assert s.form is .None && s.page == .Spot && attr_removed(closed, "data-sopp-form")
+}
+
+test "from the forecast, the form starts on today" {
+    let s = ready()?
+    let _ = send(mut s, .Now, "")
+    let _ = send(mut s, .Day, "7")
+    let _ = send(mut s, .OpenForm, "")
+    assert s.form is .Some(f) && std.time.format_date(f.date) == "2026-12-20"
+}
+
+test "a deleted trip comes back with undo" {
+    let s = ready()?
+    let _ = send(mut s, .Picked, FOREST)
+    let _ = send(mut s, .OpenForm, "")
+    let _ = send(mut s, .Save, "")
+    let gone = send(mut s, .Remove(s.book.visits[0].id), "")
+    assert s.book.len() == 0 && count_cmd(gone, web.CMD_STORAGE_SET) == 1
+    assert html(s).contains("Turen er slettet") && html(s).contains("Ingen turer ennå")
+    let _ = send(mut s, .Undo, "")
+    assert s.book.len() == 1 && !html(s).contains("Turen er slettet")
+}
+
+test "a diary we cannot read is never overwritten" {
+    let hurt = ready()?
+    let _ = host(mut hurt, web.HOST_STORAGE, sopp_island.LOAD_DIARY, "${soppsted.diary.encode_book(soppsted.diary.Book.empty())}\nødelagt rad")
+    assert hurt.diary_damaged
+    let _ = send(mut hurt, .Picked, FOREST)
+    let _ = send(mut hurt, .OpenForm, "")
+    let after = send(mut hurt, .Save, "")
+    assert count_cmd(after, web.CMD_STORAGE_SET) == 0
+    assert html(hurt).contains("kunne ikke leses")
+}
+
+/// What the report says about the trees at a point in the forest, `tail` being what SR16 has there.
+priv fn trees_at(tail: str) -> str {
+    let .Some(p) = sopp_island.parse_pick("$FOREST$tail", 8) else { return "refused" }
+    sopp_island.trees_text(p.trees).replace("\u{a0}", " ")
+}
+
+test "the report names the trees there are most of" {
+    // Pine, broadleaves, spruce, and whether SR16 has been here.
+    assert trees_at(",46,31,23,1") == "46 % furu · 31 % lauv · 23 % gran"
+    assert trees_at(",18,0,82,1") == "82 % gran · 18 % furu"
+    assert trees_at(",0,96,4,1") == "96 % lauv" && trees_at(",0,0,100,1") == "100 % gran"
+    assert trees_at(",0,0,0,0") == "Ikke kartlagt i SR16"
+    // Without the archive, or from a map script that has never heard of it.
+    assert trees_at(",-1,-1,-1,-1") == "Ikke hentet" && trees_at("") == "Ikke hentet"
+    assert trees_at(",46") == "refused" && trees_at(",46,31,23") == "refused"
+
+    let s = ready()?
+    let _ = send(mut s, .Picked, FOREST)
+    assert html(s).contains("Treslag") && html(s).contains("Ikke hentet")
+    let _ = send(mut s, .Picked, "$FOREST,46,31,23,1")
+    assert html(s).contains("46\u{a0}%\u{a0}furu") && !html(s).contains("Ikke hentet")
+}
+
+test "map replies are validated" {
+    assert sopp_island.parse_pick("59.98,10.75,1,2", 8) is .None
+    assert sopp_island.parse_pick("a,b,c", 8) is .None
+    assert sopp_island.parse_place("59.98,10.75") is .None
+}
+
+test "sixteen species work from the picker to the diary" {
+    let d = data(1)
+    d.list = catalog(16)
+    let s = ready_with(d)?
+    assert html(s).split("data-art=").len() == 17
+    let _ = send(mut s, .Species(15), "")
+    assert s.view_attr().starts_with("art_15|")
+    // Eight habitat values no longer match the list.
+    let _ = send(mut s, .Picked, FOREST)
+    assert s.pick is .None
+    let _ = send(mut s, .Picked, "$FOREST,1,2,3,4,5,6,7,91")
+    assert html(s).contains("Topp 9 % i Norge") && html(s).contains("Svært godt østersart 15sted") == false
+    let _ = send(mut s, .OpenForm, "")
+    let _ = send(mut s, .Save, "")
+    assert s.book.visits[0].species == "art_15"
+}
+
+test "a manifest with another species order keeps the selection and the diary" {
+    let s = ready()?
+    let _ = send(mut s, .Species(1), "")
+    let _ = send(mut s, .Picked, FOREST)
+    let _ = send(mut s, .OpenForm, "")
+    let _ = send(mut s, .Save, "")
+    let _ = send(mut s, .Picked, FOREST)
+    let list = catalog(12)
+    let first = list.pop()?
+    let next: Vec<soppsted.Species> = [move first]
+    for i in 0..list.len() { if list[i].slug != "kantarell" { next.push(list[i].clone()) } }
+    let d = data(1)
+    d.list = move next
+    let _ = send_all(mut s, .Country, d.manifest(), d)
+    assert s.chosen().slug == "steinsopp"
+    // The open point listed its values in the old order.
+    assert s.pick is .None
+    let _ = send(mut s, .OpenDiary, "")
+    assert html(s).contains("Steinsopp, enkelte funn")
+}
+
+test "every filter reaches the map, and reset keeps the tier" {
+    let s = ready()?
+    assert rule_sent(send(mut s, .Tier(.Top10), "")) == "230,15,0,0,0,256,191,230,242,2,0,0,0"
+    assert rule_sent(send(mut s, .ToggleClearcut, "")) == "230,15,0,0,1,256,191,230,242,2,0,0,0"
+    assert rule_sent(send(mut s, .TrailWithin(300), "")) == "230,15,0,0,1,30,191,230,242,2,0,0,0"
+    assert rule_sent(send(mut s, .Moisture, "2")) == "230,4,0,0,1,30,191,230,242,2,0,0,0"
+    assert rule_sent(send(mut s, .Forest(.Spruce), "")) == "230,4,0,115,1,30,191,230,242,2,0,0,0"
+    assert rule_sent(send(mut s, .Forest(.Pine), "")) == "230,4,0,0,1,30,191,230,242,2,0,115,0"
+    assert html(s).contains("<span>Furu</span>")
+    assert rule_sent(send(mut s, .Forest(.Deciduous), "")) == "230,4,0,0,1,30,191,230,242,2,0,0,115"
+    assert html(s).contains("<span>Lauv</span>")
+    assert rule_sent(send(mut s, .Forest(.Broadleaf), "")) == "230,4,64,0,1,30,191,230,242,2,0,0,51"
+    let _ = send(mut s, .Forest(.Spruce), "")
+    let page = html(s)
+    for chip in ["Topp 10 %", "Uten hogst", "Nær sti"] { assert page.contains("<span>$chip</span>") }
+    assert rule_sent(send(mut s, .Moisture, "")) == "230,15,0,115,1,30,191,230,242,2,0,0,0"
+    assert rule_sent(send(mut s, .ResetFilters, "")) == "230,15,0,0,0,256,191,230,242,2,0,0,0"
+    assert !html(s).contains("Nullstill filter")
+    let _ = send(mut s, .ToggleFilters, "")
+    assert s.filters_open
+    // Says what the switch does before anyone has tried it.
+    assert !s.filter.hide_clearcut && html(s).contains("Skjul hogst fjerner skog som er hogd de siste 10 årene.")
+    let _ = send(mut s, .Tier(.Top5), "")
+    assert rule_sent(send(mut s, .ToggleRelative, "")) == "242,15,0,0,0,256,191,230,242,3,1,0,0"
+    assert html(s).contains("resten av kartutsnittet")
+}
+
+test "style, strength, roads and trails reach the map, which says what it draws" {
+    let s = ready()?
+    assert attr_sent(send(mut s, .Look(.Smooth), ""), "data-sopp-look") == "smooth|90|auto|auto"
+    assert attr_sent(send(mut s, .Opacity, "55"), "data-sopp-look") == "smooth|55|auto|auto"
+    let _ = send(mut s, .Overlays, "0,1")
+    assert html(s).contains("<span>Stier</span>") && !html(s).contains("<span>Veier</span>")
+    assert attr_sent(send(mut s, .ToggleTrails, ""), "data-sopp-look") == "smooth|55|auto|off"
+    assert attr_sent(send(mut s, .ToggleRoads, ""), "data-sopp-look") == "smooth|55|on|off"
+}
+
+test "the best patches are listed, opened and cleared with the species" {
+    let s = ready()?
+    assert html(s).contains("Kommer når skogdataene er lastet")
+    let five = "59.98,10.75,34,97,120|59.97,10.7,12,95,0|59.96,10.7,9,94,2550|59.95,10.7,8,93,40|59.94,10.7,7,92,50"
+    let _ = send(mut s, .Hotspots, five)
+    let page = html(s)
+    assert page.contains("5 i utsnittet") && page.contains("Topp 3 % i Norge") && page.contains("34 daa · ~120 m til sti") && page.contains("12 daa · ved stien")
+    let go = send(mut s, .GoTo(0), "")
+    assert attr_sent(go, "data-sopp-pick") == "59.980000,10.750000,15,best"
+    assert count_cmd(send(mut s, .GoTo(9), ""), web.CMD_SET_DOC_ATTR) == 0
+    // Garbage leaves the list alone, an empty answer means nothing fits.
+    let _ = send(mut s, .Hotspots, "59.98,10.75,x,97,120")
+    assert s.hotspots.len() == 5
+    let _ = send(mut s, .Hotspots, "")
+    assert html(s).contains("Ingen flekker i kartutsnittet med disse valgene")
+    let _ = send(mut s, .Species(1), "")
+    assert s.hotspot_list == .Waiting && s.hotspots.is_empty()
+    // From far out there is no point in looking.
+    let _ = send(mut s, .Moved, "65,15,5,")
+    assert html(s).contains("Zoom inn på et område")
+}
+
+test "a species the map has not loaded shows as loading, and the answer leaves the page alone" {
+    let s = ready()?
+    let _ = send(mut s, .Picked, "59.98,10.75,1,2,130,4,310,120,0.981,14,62,40,81,30,-1,-1,-1,-1")
+    let _ = send(mut s, .Species(6), "")
+    assert html(s).contains("Slår opp stedet") && html(s).contains("Sammenligner artene")
+    let _ = send(mut s, .ToggleSheet, "")
+    assert s.sheet == .Full
+    let _ = send(mut s, .Picked, FOREST)
+    assert html(s).contains("Under middels i Norge") && s.sheet == .Full
+}
+
+test "a point can be taken away, and the weather follows the map again" {
+    let d = data(1)
+    let s = ready()?
+    let _ = send(mut s, .Picked, FOREST)
+    assert html(s).contains("aria-label=\"Fjern valgt sted\"") && html(s).contains("data-clear-pick")
+    // While it is open the numbers are for the point.
+    let _ = send_all(mut s, .Moved, "69.65,18.95,10,", d)
+    assert s.place.at.lat == 59.98
+    let gone = send(mut s, .Back, "")
+    assert s.pick is .None && s.page == .Overview && s.sheet == .Compact && attr_removed(gone, "data-sopp-pick")
+    assert !html(s).contains("data-clear-pick")
+    let _ = send_all(mut s, .Moved, "69.65,18.95,10,", d)
+    assert html(s).contains("Vær nær Tromsø")
+}
+
+test "a sheet let go of at the bottom takes the report with it, and nothing else" {
+    let s = ready()?
+    let _ = send(mut s, .Picked, FOREST)
+    assert s.sheet == .Peek
+    let _ = send(mut s, .Sheet, "full")
+    assert s.sheet == .Full && s.page == .Spot && html(s).contains("scrim is-on")
+    let _ = send(mut s, .LowerSheet, "")
+    assert s.sheet == .Peek && s.pick.is_some()
+    let gone = send(mut s, .Sheet, "compact")
+    assert s.sheet == .Compact && s.pick is .None && attr_removed(gone, "data-sopp-pick")
+    // The other pages are only folded.
+    let _ = send(mut s, .OpenDiary, "")
+    let _ = send(mut s, .Sheet, "compact")
+    assert s.sheet == .Compact && s.page == .Diary
+    let _ = send(mut s, .Sheet, "tull")
+    assert s.sheet == .Compact
+}
+
+test "a second point leaves the sheet where it is, and a new one never opens out of sight" {
+    let s = ready()?
+    let _ = send(mut s, .Picked, FOREST)
+    let _ = send(mut s, .Picked, "59.99,10.75,0")
+    assert s.sheet == .Peek && s.page == .Spot
+    // Pointed out from the form, with the sheet folded behind it.
+    let _ = send(mut s, .Back, "")
+    let _ = send(mut s, .OpenForm, "")
+    let _ = send(mut s, .Point, "")
+    let _ = send(mut s, .Picked, FOREST)
+    assert s.sheet == .Compact
+    let _ = send(mut s, .CloseForm, "")
+    assert s.page == .Spot && s.sheet == .Peek
+}
+
+test "the place can be taken out of the form without closing it" {
+    let s = ready()?
+    let _ = send(mut s, .Picked, FOREST)
+    let _ = send(mut s, .OpenForm, "")
+    let _ = send(mut s, .FormNote, "Under gran")
+    assert html(s).contains(">Fjern</button>")
+    let gone = send(mut s, .ClearPick, "")
+    assert attr_removed(gone, "data-sopp-pick") && s.pick is .None && s.page == .Overview && s.sheet == .Compact
+    let form = html(s)
+    assert form.contains("role=\"dialog\"") && form.contains("Ikke valgt ennå") && form.contains("Under gran")
+    assert !form.contains(">Fjern</button>") && !form.contains("Soppsted vurderte")
+    let refused = send(mut s, .Save, "")
+    assert count_cmd(refused, web.CMD_STORAGE_SET) == 0 && html(s).contains("Velg hvor du var")
+    // The point was the only reason to open the report afterwards.
+    let _ = send(mut s, .CloseForm, "")
+    assert s.page == .Overview
+}
+
+test "the quick choices on a phone open what they say, and fold it again" {
+    let s = ready()?
+    for name in ["season", "patches", "filters", "diary"] { assert html(s).contains("data-dock=\"$name\"") }
+    let _ = send(mut s, .OpenFilters, "")
+    assert s.filters_open && s.sheet == .Peek && html(s).contains("data-show=\"filters\"")
+    let _ = send(mut s, .Sheet, "full")
+    let _ = send(mut s, .OpenHotspots, "")
+    // Going from one to another does not move the sheet.
+    assert s.hotspots_open && s.sheet == .Full && html(s).contains("data-show=\"patches\"")
+    let _ = send(mut s, .OpenDiary, "")
+    assert s.page == .Diary && s.sheet == .Full
+    let _ = send(mut s, .OpenSeason, "")
+    assert s.page == .Overview && s.tab == .Season && s.sheet == .Full
+    let _ = send(mut s, .OpenSeason, "")
+    assert s.sheet == .Compact
+    let _ = send(mut s, .OpenDiary, "")
+    let _ = send(mut s, .OpenDiary, "")
+    assert s.page == .Diary && s.sheet == .Compact
+}
+
+test "the quick choices count patches, changes to the map and trips" {
+    let s = ready()?
+    let page = html(s)
+    assert page.contains(">Beste</button>") && page.contains(">Filter</button>") && page.contains(">Dagbok</button>")
+    let _ = send(mut s, .Hotspots, "59.98,10.75,34,97,120|59.97,10.7,12,95,0")
+    let _ = send(mut s, .Tier(.Top5), "")
+    let _ = send(mut s, .Overlays, "0,1")
+    assert html(s).contains(">Beste (2)</button>") && html(s).contains(">Filter · 1</button>")
+    let _ = send(mut s, .ToggleTrails, "")
+    assert s.map_choices() == 2
+    let _ = send(mut s, .Picked, FOREST)
+    let _ = send(mut s, .OpenForm, "")
+    let _ = send(mut s, .Save, "")
+    assert s.sheet == .Peek && html(s).contains(">Dagbok (1)</button>")
+}
+
+test "a species under the report is one press away" {
+    let s = ready()?
+    let _ = send(mut s, .Picked, FOREST)
+    assert html(s).contains("data-best=\"traktkantarell\"")
+    let _ = send(mut s, .Species(2), "")
+    assert s.page == .Spot && s.pick.is_some() && html(s).contains("Godt traktkantarellsted")
+    assert html(s).contains("aria-pressed=\"true\" data-best=\"traktkantarell\"") || html(s).contains("data-best=\"traktkantarell\" aria-pressed=\"true\"")
+}
+
+test "without readable data the page still draws" {
+    let s = sopp_island.init_state("0")
+    assert html(s).contains("Henter været")
+    assert s.view_attr() == "|2026|0"
+    let _ = send(mut s, .OpenForm, "")
+    assert s.form is .None
+}
+
+test "user text is escaped" {
+    let s = ready()?
+    let _ = send(mut s, .Picked, FOREST)
+    let _ = send(mut s, .OpenForm, "")
+    let _ = send(mut s, .FormName, "<img src=x onerror=alert(1)>")
+    let _ = send(mut s, .FormNote, "<b>hei</b>")
+    assert !html(s).contains("<img") && !html(s).contains("<b>")
+    let _ = send(mut s, .Save, "")
+    assert !html(s).contains("<img") && !html(s).contains("<b>")
+}
+
+test "moving the day slider only patches what changed" {
+    let s = ready()?
+    let rec = web.Reconciler.new<sopp_island.Msg>()
+    let ops = web.OpBuf.new()
+    let first = web.View.new<sopp_island.Msg>()
+    sopp_island.draw(s, mut first)
+    rec.mount(move first, mut ops)
+    let _ = send(mut s, .Day, "3")
+    let next = web.View.new<sopp_island.Msg>()
+    sopp_island.draw(s, mut next)
+    ops.clear()
+    rec.update(move next, mut ops)
+    assert ops.count_opcode(web.OP_CREATE_EL) == 0
+    assert ops.count_opcode(web.OP_CREATE_SVG) == 0
+    assert ops.count_opcode(web.OP_REMOVE) == 0
+    assert ops.count_opcode(web.OP_SET_ATTR) <= 6
+}

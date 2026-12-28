@@ -1,0 +1,275 @@
+/// /metode: how the model works and how well it did. Static HTML, including the chart.
+namespace sopp_site
+
+/// Forest in the national rasters.
+const FOREST_KM2: str = "126\u{a0}448"
+
+/// `species` and `cells` are how many the manifest has.
+pub fn method_page(links: Links, r: Report, species: u64, cells: u64, canonical: str) -> web.Document {
+    let v = web.View.new<web.NoMsg>()
+    draw_header("/metode/", mut v)
+    v.main_el { v =>
+        v.id("innhold")
+        v.class("prose")
+        v.h1 { v => v.text("Slik regner Soppsted") }
+        v.p { v =>
+            v.class("lead")
+            v.text("Soppsted dekker hele fastlands-Norge og svarer på to spørsmål hver for seg: Er dette et godt voksested, og er forholdene gode nå? Voksestedet treffer ganske bra. Tidspunktet er langt mer usikkert.")
+        }
+
+        heading("Voksested ganger forhold", mut v)
+        v.p { v => v.class("formula"); v.text("log sopp(sted, dag) = h(sted) + g(vær, årstid, fuktklasse)") }
+        para("Den første delen, h, er lik hele sesongen. Den rangerer skogen etter treslag, terreng, berggrunn og fuktighet, og vises som en prosentandel av norsk skog stedet er bedre enn.", mut v)
+        para("Den andre delen, g, endrer seg fra dag til dag. Den følger regn og temperatur gjennom en jordmodell med to lag: 22 mm humus som tørker raskt, og 120 mm rotsone som husker sommeren. Kulde, frost, snø og dagslengde stenger sesongen om vinteren.", mut v)
+        para("Skogen er delt i fire fuktklasser, fra tørr rygg til vått sig, og hver klasse har sin egen indeks. I praksis får klassene ofte samme tall, så forskjellene i nærområdet kommer mest fra voksestedet.", mut v)
+
+        heading("Fra Lindesnes til Nordkapp", mut v)
+        para("Kartet dekker $FOREST_KM2 km² norsk skog og ${count_word(species)} arter. Rutene er fra 25 meter i nord til 40 meter i sør. Når du zoomer ut, slås flere ruter sammen til én, og den viser gjennomsnittet av skogen den dekker.", mut v)
+        para("Været kommer fra $cells værpunkter spredt over hele landet, med data fra NVE. Hvert punkt har sin egen tidsserie for hver art og fuktklasse. Tallene og kurven ved siden av kartet bruker det nærmeste punktet. På kartet går været gradvis over fra ett punkt til det neste, slik at fargene ikke hopper midt mellom dem. Utregningen skjer i nettleseren din, ikke på en server.", mut v)
+
+        heading("Dag for dag siden 2022", mut v)
+        para("Du kan velge hvilken som helst dag fra 1. juni til 30. november i 2022 til 2026, og varselet ni dager fram. Modellen har lært av funn fra årene før 2026, så kartet treffer bedre der enn det ville gjort i en ny sesong. Kartet sier fra når du ser på et slikt år.", mut v)
+        para("Når du registrerer en tur, lagrer dagboken hva modellen mente om stedet og dagen. Etter noen turer ser du selv hvor ofte den hadde rett.", mut v)
+
+        heading("Hva «Topp 10 %» betyr", mut v)
+        para("Topp 10 % er skog som er bedre enn 90 % av all norsk skog for arten du har valgt. Slår du på «Relativt», sammenligner kartet bare med skogen i utsnittet du ser på. Da får du alltid noe å gå etter, også der arten har det dårlig.", mut v)
+        para("Sonene er myke omriss rundt flekker der en stor del av skogen når grensen. En enkelt god rute får ikke egen sone, men den er med i visningen «Rutenett». «Beste flekker» er de sterkeste sammenhengende områdene i utsnittet, minst 400 meter fra hverandre. Jo lenger ut du zoomer, desto grovere blir de.", mut v)
+
+        heading("Testet på sesongen 2026", mut v)
+        para("Modellen er trent på ${thousands(r.targets)} funn av de ${count_word(r.species.len())} artene og ${thousands(r.background)} funn av andre bakkeboende sopper fra 2017 til 2025. Funnene fra 2026 er aldri brukt i treningen. Etter den første testen tok vi ut årsnedbør, som ga Vestlandet for høye verdier, og kjørte testen på nytt.", mut v)
+        para("Treffsikkerheten sier hvor ofte et ekte funnsted får høyere poeng enn et tilfeldig sted der noen fant en annen sopp. 0,5 er ren gjetning, og 1,0 er feilfritt.", mut v)
+        draw_auc_chart(r, mut v)
+        draw_habitat_table(r, mut v)
+        if !r.untested.is_empty() {
+            para("Testen dekker ikke ${join_and(r.untested)} ennå. For dem vet vi ikke hvor godt kartet treffer.", mut v)
+        }
+
+        heading("Uten lokale data: Søndeled og Øst-Agder", mut v)
+        para("Vi trente også en modell helt uten funn fra Øst-Agder og testet den der. Det viser hva du kan vente deg i et område modellen ikke kjenner.", mut v)
+        para(transfer_sentence(r), mut v)
+
+        heading("Nord-Norge", mut v)
+        para("Nord for 65,5° N har modellen ${thousands(r.north_targets)} funn å lære av, mot ${thousands(r.targets)} i hele landet. Tabellen sammenligner nordnorske funn bare med andre sopper fra Nord-Norge, så modellen ikke får gratis poeng for å kjenne igjen landsdelen.", mut v)
+        draw_north_table(r, mut v)
+        para("Også en modell som aldri har sett et funn fra landsdelen, treffer stort sett bedre enn gjetning. Med nordnorske funn i treningen blir den bedre for de fleste artene. Fra 2026 har vi bare ${thousands(r.north_targets_2026)} nordnorske funn, så de tallene er usikre.", mut v)
+        if !untested_north(r).is_empty() {
+            para("For ${join_and(untested_north(r))} er det for få funn i Nord-Norge til å teste kartet. Se på det som en gjetning der.", mut v)
+        }
+        para("Tidspunktet er vanskeligere. Uten nordnorske funn i treningen plukket modellen riktig uke i ${percent_of(r.north_week)} av tilfellene i nord, men riktig år i bare ${percent_of(r.north_year)}. Det siste er ikke bedre enn å kaste mynt.", mut v)
+
+        heading("Tidspunktet er det svakeste leddet", mut v)
+        para("Her er spørsmålet om modellen gir høyere poeng til tidspunktet da soppen faktisk ble funnet enn til samme sted i et annet år eller en annen uke. Også her er 0,5 ren gjetning.", mut v)
+        draw_timing_table(r, mut v)
+        para("I 2026 var modellen bare litt bedre enn gjetning på å skille gode år fra dårlige. For de fleste artene er den bedre på å velge riktig uke innenfor en sesong. Les derfor indeksen som et hint om når det er verdt å gå, ikke som et løfte.", mut v)
+
+        heading("Åpne norske data", mut v)
+        draw_sources(mut v)
+
+        heading("Hva modellen ikke vet", mut v)
+        v.ul { v =>
+            v.li { v => v.text("Funnene kommer fra folk som har meldt dem inn. Steder der mange går tur, er overrepresentert.") }
+            v.li { v => v.text("Rutene i kartet er 25 til 40 meter brede. Et enkelt gammelt tre eller en liten bekk kan mangle.") }
+            v.li { v => v.text("Værpunktene ligger ofte mange kilometer fra hverandre. En lokal regnbyge kan ha truffet stedet ditt uten at modellen vet det.") }
+            let sparse = sparse_species(r)
+            if !sparse.is_empty() {
+                v.li { v => v.text("Det er få funn av ${join_and(sparse)} i 2026, så de tallene er usikre.") }
+            }
+        }
+    }
+    draw_footer(mut v)
+    let h = page_head(
+        "Metode og treffsikkerhet – Soppsted",
+        "Hvordan Soppsted kombinerer åpne norske data om skog, berggrunn og vær, og hvor godt modellen traff i 2026.",
+        canonical,
+        links,
+    )
+    finish(move h, v, "")
+}
+
+priv fn untested_north(r: Report) -> Vec<str> {
+    let out: Vec<str> = []
+    for sp in r.species { if sp.north.is_none() { out.push(sp.name_lower.clone()) } }
+    out
+}
+
+priv fn percent_of(share: f64) -> str { "${soppsted.text.number(share * 100.0, 0)} %" }
+
+/// Fewer finds than this give intervals too wide to compare species by.
+const SPARSE_FINDS: u64 = 50
+
+priv fn sparse_species(r: Report) -> Vec<str> {
+    let out: Vec<str> = []
+    for sp in r.species {
+        if sp.season_2026.finds < SPARSE_FINDS { out.push(sp.name_lower.clone()) }
+    }
+    out
+}
+
+/// Names the species where the transfer test cannot be told apart from guessing.
+pub fn transfer_sentence(r: Report) -> str {
+    let weak: Vec<str> = []
+    for i in 0..r.species.len() {
+        if r.species[i].agder.low <= 0.5 { weak.push(r.species[i].name_lower.clone()) }
+    }
+    if weak.is_empty() { return "Alle artene traff bedre enn ren gjetning." }
+    "Resultatet er tydelig svakere. For ${join_and(weak)} kan vi ikke utelukke at modellen bare gjetter, så stol mer på egen erfaring enn på kartet der."
+}
+
+const CHART_LEFT: f64 = 126.0
+const CHART_RIGHT: f64 = 428.0
+const ROW_H: f64 = 30.0
+
+/// The scale runs from 0.4 to 1.0. Every interval in the report fits inside it.
+priv fn auc_x(auc: f64) -> str {
+    let t = std.f64.clamp((auc - 0.4) / 0.6, 0.0, 1.0)
+    std.text.fmt_f64_fixed(CHART_LEFT + (CHART_RIGHT - CHART_LEFT) * t, 1)
+}
+
+priv fn px(x: f64) -> str { std.text.fmt_f64_fixed(x, 1) }
+
+priv fn vertical(x: str, bottom: f64, class: str, mut v: web.View<web.NoMsg>) {
+    v.svg_line { v =>
+        v.class(class)
+        v.attr("x1", x); v.attr("x2", x); v.attr("y1", "22"); v.attr("y2", px(bottom))
+    }
+}
+
+priv fn score_mark(s: Score, y: f64, class: str, mut v: web.View<web.NoMsg>) {
+    v.svg_g { v =>
+        v.class(class)
+        v.svg_line { v =>
+            v.attr("x1", auc_x(s.low)); v.attr("x2", auc_x(s.high)); v.attr("y1", px(y)); v.attr("y2", px(y))
+        }
+        v.svg_circle { v => v.attr("cx", auc_x(s.auc)); v.attr("cy", px(y)); v.attr("r", "4") }
+    }
+}
+
+priv fn draw_auc_chart(r: Report, mut v: web.View<web.NoMsg>) {
+    let bottom = 26.0 + ROW_H * r.species.len().to_f64()
+    v.figure { v =>
+        v.class("auc")
+        v.p { v =>
+            v.class("auc__key")
+            v.span { v => v.class("key key--now"); v.text("Sesongen 2026") }
+            v.span { v => v.class("key key--far"); v.text("Øst-Agder uten lokale data") }
+        }
+        v.svg("0 0 440 ${px(bottom + 6.0)}") { v =>
+            v.role("img")
+            v.aria_label("Treffsikkerhet for voksested per art, med 95 prosent usikkerhet. Tallene står i tabellen under.")
+            let ticks: [f64; 6] = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+            for t in ticks {
+                vertical(auc_x(t), bottom, if t == 0.5 { "auc__chance" } else { "auc__grid" }, mut v)
+                v.svg_text { v =>
+                    v.attr("x", auc_x(t)); v.attr("y", "14"); v.attr("text-anchor", "middle")
+                    v.text(soppsted.text.number(t, 1))
+                }
+            }
+            for i in 0..r.species.len() {
+                let y = 26.0 + ROW_H * (i.to_f64() + 0.5)
+                v.svg_text { v => v.class("auc__name"); v.attr("x", "0"); v.attr("y", px(y + 4.5)); v.text(r.species[i].name) }
+                score_mark(r.species[i].season_2026, y - 5.0, "auc__now", mut v)
+                score_mark(r.species[i].agder, y + 5.0, "auc__far", mut v)
+            }
+        }
+        v.figcaption { v => v.text("Strekene viser 95 % usikkerhet. Den stiplede linjen er ren gjetning.") }
+    }
+}
+
+priv fn columns(names: [str], mut v: web.View<web.NoMsg>) {
+    v.thead { v =>
+        v.tr { v =>
+            for i in 0..names.len() { v.th { v => v.attr("scope", "col"); v.text(names[i]) } }
+        }
+    }
+}
+
+priv fn row(name: str, cells: [str], mut v: web.View<web.NoMsg>) {
+    v.tr { v =>
+        v.th { v => v.attr("scope", "row"); v.text(name) }
+        for i in 0..cells.len() { v.td { v => v.text(cells[i]) } }
+    }
+}
+
+priv fn interval(s: Score) -> str {
+    "${soppsted.text.number(s.auc, 2)} (${soppsted.text.number(s.low, 2)}–${soppsted.text.number(s.high, 2)})"
+}
+
+priv fn draw_habitat_table(r: Report, mut v: web.View<web.NoMsg>) {
+    v.div { v =>
+        v.class("scroll")
+        v.tabindex("0")
+        v.role("region")
+        v.aria_label("Tabell over treffsikkerhet for voksested")
+        v.table { v =>
+            columns(["Art", "Funn i 2026", "Treffsikkerhet 2026", "Øst-Agder uten lokale data"], mut v)
+            v.tbody { v =>
+                for i in 0..r.species.len() {
+                    let s = r.species[i]
+                    row(s.name, ["${s.season_2026.finds}", interval(s.season_2026), interval(s.agder)], mut v)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_north_table(r: Report, mut v: web.View<web.NoMsg>) {
+    v.div { v =>
+        v.class("scroll")
+        v.tabindex("0")
+        v.role("region")
+        v.aria_label("Tabell over treffsikkerhet for voksested i Nord-Norge")
+        v.table { v =>
+            columns(["Art", "Funn i nord", "Med nordnorske funn", "Uten nordnorske funn", "Sesongen 2026"], mut v)
+            v.tbody { v =>
+                for i in 0..r.species.len() {
+                    let .Some(n) = r.species[i].north else { continue }
+                    let now = match n.season_2026 { .Some(s) => interval(s), .None => "for få funn" }
+                    row(r.species[i].name, [thousands(n.pooled.finds), interval(n.pooled), interval(n.blind), now], mut v)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_timing_table(r: Report, mut v: web.View<web.NoMsg>) {
+    v.div { v =>
+        v.class("scroll")
+        v.tabindex("0")
+        v.role("region")
+        v.aria_label("Tabell over treffsikkerhet for tidspunkt")
+        v.table { v =>
+            columns(["Art", "Riktig år", "Riktig uke"], mut v)
+            v.tbody { v =>
+                for i in 0..r.species.len() {
+                    let s = r.species[i]
+                    row(s.name, [soppsted.text.number(s.year_concordance, 2), soppsted.text.number(s.week_concordance, 2)], mut v)
+                }
+            }
+        }
+    }
+}
+
+priv fn source(name: str, href: str, use_for: str, mut v: web.View<web.NoMsg>) {
+    v.div { v =>
+        v.dt { v => v.a(href) { v => v.text(name) } }
+        v.dd { v => v.text(use_for) }
+    }
+}
+
+priv fn draw_sources(mut v: web.View<web.NoMsg>) {
+    v.dl { v =>
+        v.class("sources")
+        source("NIBIO", "https://www.nibio.no/", "Skogressurskartet SR16 med treslag, alder og bonitet (NLOD), og markfuktighetskartet med dybde til vann (CC BY 4.0). Treslagene i filteret og i rapporten for et sted kommer herfra.", mut v)
+        source("NGU", "https://www.ngu.no/", "Kalkinnhold i berggrunnen og løsmasser (NLOD).", mut v)
+        source("Miljødirektoratet", "https://www.miljodirektoratet.no/", "Kart over naturskog og hogst siden 1985 (NLOD).", mut v)
+        source("Kartverket", "https://www.kartverket.no/", "Høydemodell, merkede turruter fra Turrutebasen, det topografiske kartet i bakgrunnen og stedsnavnene i søket, © Kartverket (CC BY 4.0).", mut v)
+        source("OpenStreetMap", "https://www.openstreetmap.org/copyright", "Veier, stier, traktorveier og parkeringsplasser, © OpenStreetMap-bidragsytere (ODbL). Avstand til sti er regnet ut fra disse og Turrutebasen.", mut v)
+        source("OpenFreeMap", "https://openfreemap.org/", "Bakgrunnskartet når du velger Kart, med data fra OpenStreetMap (ODbL) og kartstil fra OpenMapTiles (CC BY 4.0). Modellen bruker det ikke.", mut v)
+        source("Esri World Imagery", "https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9", "Flyfoto i kartet når du velger Satellitt, Skarp eller Hybrid, på Esris egne vilkår. Modellen bruker dem ikke.", mut v)
+        source("Norge i bilder", "https://www.norgeibilder.no/", "Høyoppløste flyfoto, hvis du legger inn din egen nøkkel. Modellen bruker dem ikke.", mut v)
+        source("Terrain Tiles på AWS", "https://registry.opendata.aws/terrain-tiles/", "Høydedata til 3D-visningen. Modellen bruker dem ikke.", mut v)
+        source("NVE og Meteorologisk institutt", "https://www.nve.no/", "Daglig nedbør og temperatur for værpunktene siden 2016, og prognosen ni dager fram (NLOD).", mut v)
+        source("Artsdatabanken og GBIF", "https://www.artsdatabanken.no/", "Innmeldte soppfunn. De fleste kommer fra Artsobservasjoner (CC BY 4.0). Noen få andre datasett i GBIF har egne lisenser.", mut v)
+        source("AlphaEarth Foundations", "https://source.coop/tge-labs/aef", "AlphaEarth Foundations Satellite Embedding-datasettet fra Google og Google DeepMind (CC BY 4.0). De årlige satellittmønstrene hjelper modellen å skille treslag. Filteret Edellauv bruker dem også, siden SR16 ikke skiller edellauv fra bjørk.", mut v)
+    }
+}

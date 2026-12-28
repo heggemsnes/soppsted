@@ -1,0 +1,56 @@
+/// Publishes the scripts in `js/` as `/assets/<name>.<hash>.js`. A script names the others it loads by
+/// their hashed names, so a change in one renames everything that leads to it, up to the page itself.
+/// An old script in a cache can then never meet a new one.
+namespace sopp_site
+
+pub const SCRIPT_DIR: str = "js"
+/// Libraries, which are published as they are.
+const LIBRARY_DIR: str = "vendor/"
+
+/// How a script names another: `"./tiles.js"`, whether it imports it, starts it as a worker or adds it to the page.
+const REFERENCE: str = "\"./"
+
+priv struct Published {
+    file: str
+    url: str
+}
+
+/// The scripts published so far.
+pub struct Scripts {
+    priv done: Vec<Published>
+    /// Being published now, outermost first.
+    priv open: Vec<str>
+}
+
+pub fn Scripts.new() -> Scripts { Scripts { done: [], open: [] } }
+
+/// Publishes `file` in `js/` after everything it loads, and returns its address.
+pub fn Scripts.publish(mut s: Scripts, mut site: web_build.Site, file: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, BadInput } {
+    for p in s.done { if p.file == file { return p.url.clone() } }
+    let path = "$SCRIPT_DIR/$file"
+    for name in s.open { if name == file { fail bad_input(path, "loads itself through ${std.text.join(s.open, ", ")}") } }
+    if !std.sys.Fs.exists(path)? { fail bad_input(path, "missing") }
+
+    let url = if file.starts_with(LIBRARY_DIR) { site.add_asset(file, path)? } else {
+        s.open.push(file.clone())
+        let text = s.with_hashed_names(mut site, path)?
+        let _ = s.open.pop() ?? ""
+        site.add_asset_bytes(file, std.bytes.of_str(text))
+    }
+    s.done.push(Published { file: file.clone(), url: url.clone() })
+    url
+}
+
+/// The script at `path`, with what it loads published and called by the new names.
+priv fn Scripts.with_hashed_names(mut s: Scripts, mut site: web_build.Site, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, BadInput } {
+    let parts = read_input(path)?.split(REFERENCE)
+    let out = parts[0].clone()
+    for i in 1..parts.len() {
+        let part = parts[i]
+        let end = part.find("\"") catch { std.NotFound => fail bad_input(path, "a file name without an end") }
+        let url = s.publish(mut site, part[0..end].clone())?
+        // They all end up in the same folder.
+        out.push("$REFERENCE${url.replace("/assets/", "")}${part[end..part.len()]}")
+    }
+    out
+}

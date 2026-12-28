@@ -1,0 +1,175 @@
+/// «Registrer sopp»: a trip with or without a find, and what the model thought of it. `panel.js` moves
+/// the focus into the dialog and back, and closes it on Escape.
+namespace sopp_island
+
+priv fn draw_form(s: State, mut v: web.View<Msg>) {
+    let .Some(f) = s.form else { return }
+    if f.pointing {
+        v.div { v =>
+            v.key("pointing")
+            v.class("pointing")
+            v.role("status")
+            v.text("Trykk på stedet i kartet")
+            v.button { v => v.type_attr("button"); v.data("dismiss", "1"); v.on_click(.StopPointing); v.text("Avbryt") }
+        }
+        return
+    }
+    v.div { v =>
+        v.key("modal")
+        v.class("modal")
+        v.div { v => v.class("modal__back"); v.aria_hidden(); v.on_click(.CloseForm) }
+        v.div { v =>
+            v.id("trip-dialog")
+            v.class("modal__box")
+            v.role("dialog")
+            v.aria("modal", "true")
+            v.aria("labelledby", "form-title")
+            v.tabindex("-1")
+            v.div { v =>
+                v.class("modal__head")
+                v.h2 { v => v.id("form-title"); v.text("Registrer sopp") }
+                v.button { v =>
+                    v.type_attr("button"); v.class("modal__close"); v.data("dismiss", "1"); v.aria_label("Lukk"); v.on_click(.CloseForm)
+                    cross(mut v)
+                }
+            }
+            v.form { v =>
+                v.on_submit(.Save)
+                v.div { v =>
+                    v.class("modal__fields")
+                    v.div { v =>
+                        v.class("seg seg--big")
+                        v.role("group")
+                        v.aria_label("Hvordan gikk det?")
+                        choice(f.found, "Funn", .FormFound(true), mut v)
+                        choice(!f.found, "Bomtur", .FormFound(false), mut v)
+                    }
+                    v.div { v =>
+                        v.class("modal__pair")
+                        v.label { v =>
+                            v.class("field")
+                            v.span { v => v.class("field__label"); v.text("Art") }
+                            v.select { v =>
+                                v.id("trip-species")
+                                v.class("ctl input")
+                                v.on_change(.FormSpecies)
+                                for i in 0..s.country.species.len() {
+                                    v.option { v =>
+                                        v.key(s.country.species[i].slug)
+                                        v.attr("value", s.country.species[i].slug)
+                                        v.prop_bool("selected", i == f.species)
+                                        v.text(s.country.species[i].name)
+                                    }
+                                }
+                            }
+                        }
+                        v.div { v =>
+                            v.class("field")
+                            v.span { v => v.class("field__label"); v.text("Dato") }
+                            draw_date_field("trip-date", .Some(f.date), .FormDate, true, "Dato for turen", mut v)
+                        }
+                    }
+                    draw_place(s, f, mut v)
+                    draw_agreement(s, f, mut v)
+                    if f.found {
+                        v.div { v =>
+                            v.key("amount")
+                            v.class("field")
+                            v.span { v => v.class("field__label"); v.text("Mengde") }
+                            v.div { v =>
+                                v.class("seg")
+                                v.role("group")
+                                v.aria_label("Mengde")
+                                for a in soppsted.diary.ALL_AMOUNTS { choice(f.amount == a, a.label(), .FormAmount(a), mut v) }
+                            }
+                        }
+                    }
+                    text_field(TextField { id: "trip-name", label: "Navn på stedet", example: "Bak hytta", longest: 60 }, f.name, .FormName, mut v)
+                    text_field(TextField { id: "trip-note", label: "Notat", example: "Under gamle graner, nord for myra", longest: 240 }, f.note, .FormNote, mut v)
+                }
+                v.div { v =>
+                    v.class("modal__foot")
+                    draw_promise(mut v)
+                    v.button { v => v.type_attr("submit"); v.class("go"); v.text(if f.found { "Lagre funn" } else { "Lagre bomtur" }) }
+                }
+            }
+        }
+    }
+}
+
+priv struct TextField { id: str, label: str, example: str, longest: u64 }
+
+priv fn text_field(t: TextField, value: str, msg: Msg, mut v: web.View<Msg>) {
+    v.label { v =>
+        v.key(t.id)
+        v.class("field")
+        v.span { v => v.class("field__label"); v.text("${t.label} (valgfritt)") }
+        v.input { v =>
+            v.id(t.id)
+            v.type_attr("text")
+            v.class("ctl input")
+            v.attr("maxlength", "${t.longest}")
+            v.attr("autocomplete", "off")
+            v.placeholder(t.example)
+            v.value_prop(value)
+            v.on_input(msg)
+        }
+    }
+}
+
+priv fn draw_place(s: State, f: Form, mut v: web.View<Msg>) {
+    v.div { v =>
+        v.key("place")
+        v.class("field")
+        v.span { v => v.class("field__label"); v.text("Sted") }
+        v.div { v =>
+            v.class("place")
+            v.p { v =>
+                v.id("trip-place")
+                if s.pick.is_some() { v.class("num") }
+                v.text(if f.locating { "Finner posisjonen din …" } else {
+                    match s.pick {
+                        .Some(p) => coords_text(p.at, 5)
+                        .None => "Ikke valgt ennå"
+                    }
+                })
+            }
+            if s.pick.is_some() && !f.locating {
+                v.button { v => v.key("clear"); v.type_attr("button"); v.class("link"); v.on_click(.ClearPick); v.text("Fjern") }
+            }
+        }
+        v.div { v =>
+            v.class("modal__pair")
+            v.button { v => v.type_attr("button"); v.class("ctl btn"); v.on_click(.Point); v.text("Pek i kartet") }
+            v.button { v => v.type_attr("button"); v.class("ctl btn"); v.disabled(f.locating); v.on_click(.Locate); v.text("Min posisjon") }
+        }
+        if !f.problem.is_empty() { v.p { v => v.key("problem"); v.class("error"); v.role("alert"); v.text(f.problem) } }
+    }
+}
+
+/// What the model said about the place and the day, and what that is worth.
+priv fn draw_agreement(s: State, f: Form, mut v: web.View<Msg>) {
+    let .Some(p) = s.pick else { return }
+    let (said, more) = agreement_text(s, f, p)
+    v.div { v =>
+        v.key("said")
+        v.class("said")
+        v.role("status")
+        v.strong { v => v.text(said) }
+        if !more.is_empty() { v.p { v => v.text(more) } }
+    }
+}
+
+pub fn agreement_text(s: State, f: Form, p: Pick) -> (str, str) {
+    let .Some(when) = s.country.find_date(f.date) else {
+        return ("Vi har ikke kart for denne datoen.", "Turen kan lagres likevel, men uten vurdering av været.")
+    }
+    let trust = trust_text(s, when.run)
+    let o = s.opinion(p, f.species, f.date)
+    let .Some(index) = o.index else {
+        return (if s.load is .Failed { "Været for denne dagen kunne ikke hentes." } else { "Henter været for denne dagen …" }, trust)
+    }
+    if !(p.ground is .Forest) { return ("Stedet er ikke på skogkartet. Forholdene var ${times(index)} denne dagen.", trust) }
+    if o.habitat is .None { return ("Slår opp stedet …", trust) }
+    ("Soppsted vurderte stedet til ${opinion_text(o)} denne dagen.", trust)
+}

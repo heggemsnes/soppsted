@@ -1,0 +1,56 @@
+/// Norwegian number and date formatting.
+namespace soppsted.text
+
+/// Decimal comma, and a real minus sign.
+pub fn number(x: f64, decimals: u64) -> str {
+    let s = std.text.fmt_f64_fixed(std.f64.abs(x), decimals).replace(".", ",")
+    let is_zero = s.replace("0", "").replace(",", "").is_empty()
+    if x < 0.0 && !is_zero { "−$s" } else { s }
+}
+
+priv fn month_name(m: u8) -> str {
+    match m {
+        1 => "januar"
+        2 => "februar"
+        3 => "mars"
+        4 => "april"
+        5 => "mai"
+        6 => "juni"
+        7 => "juli"
+        8 => "august"
+        9 => "september"
+        10 => "oktober"
+        11 => "november"
+        _ => "desember"
+    }
+}
+
+/// "11. september 2024"
+pub fn long_date(d: std.time.Date) -> str { "${d.day.to_i64()}. ${month_name(month_number(d))} ${d.year.to_i64()}" }
+
+/// "11. sep. 2024"
+pub fn medium_date(d: std.time.Date) -> str { "${short_date(d)} ${d.year.to_i64()}" }
+
+/// "11. sep."
+pub fn short_date(d: std.time.Date) -> str { "${d.day.to_i64()}. ${month_abbr(d)}" }
+
+/// Three letters and a full stop, except for the months Norwegian writes in full: mars to juli.
+pub fn month_abbr(d: std.time.Date) -> str {
+    let m = month_number(d)
+    let name = month_name(m)
+    if m >= 3 && m <= 7 { name } else { "${name[0..3]}." }
+}
+
+pub fn month_number(d: std.time.Date) -> u8 { d.month.to_i64().to_u8() }
+
+/// Lowercases the first letter, including Æ, Ø and Å.
+pub fn lower_first(s: str) -> str {
+    let out = ""
+    let first = true
+    for c in s.chars() {
+        let upper = (c >= 65 && c <= 90) || (c >= 192 && c <= 222 && c != 215)
+        std.text.push_scalar(mut out, if first && upper { c + 32 } else { c })
+        first = false
+    }
+    out
+}

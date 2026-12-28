@@ -1,0 +1,12 @@
+/// Reference positions from pyproj (EPSG:4326 to EPSG:25833).
+namespace soppsted.geo
+
+test "UTM 33 matches pyproj to a millimetre" {
+    let cases: [(f64, f64, f64, f64); 4] = [
+        (58.76123, 9.07543, 157549.0511, 6528624.3970), (60.012, 10.718, 261357.7381, 6660476.6935),
+        (59.98, 10.75, 262910.4713, 6656802.7207), (58.96, 8.7, 137973.4665, 6552677.8428),
+    ]
+    for (lat, lon, x, y) in cases {
+        assert distance_m(to_utm33(LatLon { lat, lon }), Utm { x, y }) < 0.001
+    }
+}

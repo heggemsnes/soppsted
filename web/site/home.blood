@@ -1,0 +1,184 @@
+/// The map page. The only page that ships JavaScript and WebAssembly.
+namespace sopp_site
+
+pub fn home_page(links: Links, country: soppsted.national.Country, seed: str, canonical: str) -> web.Document {
+    let species = country.species
+    let v = web.View.new<web.NoMsg>()
+    v.a("#innhold") { v => v.class("skip"); v.text("Hopp til innholdet") }
+    v.main_el { v =>
+        v.id("innhold")
+        v.class("app")
+        v.h1 { v => v.class("hidden"); v.text("Soppsted, soppkart for hele Norge") }
+        v.aside { v =>
+            v.id("rail")
+            v.class("rail")
+            v.aria_label("Soppkart")
+            v.div { v =>
+                v.class("rail__top")
+                draw_brand(mut v)
+                v.a("/metode/") { v => v.class("rail__more"); v.text("Metode") }
+                draw_places(country, mut v)
+            }
+            v.el("noscript") { v =>
+                v.p { v => v.class("notice"); v.text("Kartet og valgene krever JavaScript. Tallene under gjelder ${species[0].name_lower()} nær ${sopp_island.START} høsten ${sopp_island.START_YEAR}.") }
+            }
+            v.island_of<web.NoMsg, sopp_island.State, sopp_island.Msg>(
+                web.IslandSpec { name: "soppsted", src: links.wasm.clone(), trigger: .Load, state: seed.clone() },
+                sopp_island.init_state,
+                sopp_island.draw,
+            )
+        }
+        v.button { v =>
+            v.id("rail-tab")
+            v.type_attr("button")
+            v.class("rail-tab")
+            v.aria("controls", "rail")
+            v.aria("expanded", "true")
+            v.aria_label("Skjul panelet")
+            v.svg("0 0 9 14") { v => v.aria_hidden(); v.svg_path("M7 1L2 7l5 6") }
+        }
+        v.div { v =>
+            v.id("stage")
+            v.class("stage")
+            // The style on the map decides which legend shows.
+            v.attr("data-legend", "zones")
+            v.div { v =>
+                v.id("map")
+                // map-bridge.js starts from these, before it has fetched the manifest.
+                v.attr("data-base", country.base_url)
+                v.attr("data-view", start_view(country))
+                v.attr("data-bounds", bounds_text(country))
+                v.role("region")
+                v.aria_label("Kart over forventet sopp")
+            }
+            v.p { v => v.id("map-status"); v.class("map-status"); v.role("status"); v.text("Laster kartet …") }
+            draw_layers(mut v)
+            draw_legend(mut v)
+        }
+    }
+    let h = page_head(
+        "Soppsted – soppkart for hele Norge",
+        "Se hvor det er verdt å lete etter ${count_word(species.len())} norske matsopper, og hvordan forholdene er dag for dag. Dagboken din blir på din egen enhet.",
+        canonical,
+        links,
+    )
+    h.links.push(web.LinkTag { rel: "stylesheet", href: links.map_css.clone() })
+    h.links.push(web.LinkTag { rel: "preconnect", href: country.base_url.clone(), crossorigin: true })
+    h.module_script(links.panel)
+    h.module_script(links.bridge)
+    finish(move h, v, "is-app")
+}
+
+priv fn start_view(c: soppsted.national.Country) -> str {
+    for b in c.bookmarks { if b.name == sopp_island.START { return position_text(b) } }
+    ""
+}
+
+/// `lon,lat,zoom`
+priv fn position_text(b: soppsted.national.Bookmark) -> str { "${b.at.lon},${b.at.lat},${b.zoom}" }
+
+/// `west,south,east,north` of the forest map.
+priv fn bounds_text(c: soppsted.national.Country) -> str {
+    match c.tiles { .Some(t) => "${t.bounds.west},${t.bounds.south},${t.bounds.east},${t.bounds.north}", .None => "" }
+}
+
+/// Search, with well-known places before anything is typed. places.js makes it work, and swaps the list
+/// for what the search finds.
+priv fn draw_places(c: soppsted.national.Country, mut v: web.View<web.NoMsg>) {
+    v.form { v =>
+        v.id("places")
+        v.class("places")
+        v.role("search")
+        v.svg("0 0 18 18") { v => v.class("ico"); v.aria_hidden(); v.svg_path("M12.500 12.500L17 17M14 7.500a6.500 6.500 0 1 1-13 0a6.500 6.500 0 0 1 13 0z") }
+        v.input { v =>
+            v.id("place-input")
+            v.type_attr("search")
+            v.class("ctl input")
+            v.role("combobox")
+            v.aria("expanded", "false")
+            v.aria("controls", "place-list")
+            v.aria("autocomplete", "list")
+            v.aria_label("Finn et sted i Norge, eller skriv koordinater")
+            v.placeholder("Søk sted, skog eller kommune …")
+            v.attr("autocomplete", "off")
+            v.attr("spellcheck", "false")
+            v.attr("enterkeyhint", "search")
+        }
+        v.ul { v =>
+            v.id("place-list")
+            v.class("pop places__list")
+            v.role("listbox")
+            v.aria_label("Steder")
+            v.attr("hidden", "")
+            for b in c.bookmarks { v.li { v => v.role("option"); v.attr("data-at", position_text(b)); v.text(b.name) } }
+        }
+        v.p { v => v.id("place-note"); v.class("places__note"); v.role("status"); v.attr("hidden", "") }
+    }
+}
+
+/// One button in a map control. `name` is the data attribute map-bridge.js listens for.
+priv fn map_choice(name: str, value: str, label: str, on: bool, mut v: web.View<web.NoMsg>) {
+    v.button { v =>
+        v.type_attr("button")
+        v.attr(name, value)
+        v.aria("pressed", if on { "true" } else { "false" })
+        v.text(label)
+    }
+}
+
+/// What the map is drawn on, folded behind one button.
+priv fn draw_layers(mut v: web.View<web.NoMsg>) {
+    v.el("details") { v =>
+        v.id("map-layers")
+        v.class("layers")
+        // Shown by map-bridge.js once there is a map to control.
+        v.attr("hidden", "")
+        v.el("summary") { v =>
+            v.class("ctl")
+            v.svg("0 0 18 16") { v => v.class("ico"); v.aria_hidden(); v.svg_path("M9 1l8 4.500-8 4.500-8-4.500zM1 10.500l8 4.500 8-4.500") }
+            v.text("Kartlag")
+        }
+        v.div { v =>
+            v.class("pop layers__body")
+            v.div { v =>
+                v.class("layers__maps")
+                v.role("group")
+                v.aria_label("Bakgrunn")
+                map_choice("data-basemap", "street", "Kart", false, mut v)
+                map_choice("data-basemap", "topo", "Topo", true, mut v)
+                map_choice("data-basemap", "satellite", "Satellitt", false, mut v)
+                map_choice("data-basemap", "sharp", "Skarp", false, mut v)
+                map_choice("data-basemap", "hybrid", "Hybrid", false, mut v)
+                // Shown by map-bridge.js when there is a key for it.
+                v.button { v => v.type_attr("button"); v.attr("data-basemap", "norway"); v.aria("pressed", "false"); v.attr("hidden", ""); v.text("Norge i bilder") }
+            }
+            v.div { v =>
+                v.class("seg")
+                v.role("group")
+                v.aria_label("Visning")
+                map_choice("data-terrain", "2d", "2D", true, mut v)
+                map_choice("data-terrain", "3d", "3D", false, mut v)
+            }
+        }
+    }
+}
+
+priv fn draw_legend(mut v: web.View<web.NoMsg>) {
+    v.div { v =>
+        v.class("legend")
+        v.ul { v =>
+            v.class("legend__zones")
+            v.aria_label("Hvor god skogen er, mot resten av landet")
+            v.li { v => v.class("zone zone--5"); v.text("Topp 5 %") }
+            v.li { v => v.class("zone zone--10"); v.text("10 %") }
+            v.li { v => v.class("zone zone--25"); v.text("25 %") }
+        }
+        v.p { v =>
+            v.class("legend__ramp")
+            v.text("Brukbart")
+            v.span { v => v.class("legend__bar"); v.aria_hidden() }
+            v.text("Svært godt")
+        }
+        v.span { v => v.id("map-scale") }
+    }
+}

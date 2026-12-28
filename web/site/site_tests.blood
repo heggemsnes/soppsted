@@ -1,0 +1,297 @@
+/// Builds the whole site into an in-memory filesystem.
+namespace sopp_site
+
+const SLUGS: str = "kantarell,steinsopp,traktkantarell,blek_piggsopp,svart_trompetsopp,gul_trompetsopp,rimsopp,granmatriske"
+
+/// The smallest inputs the build accepts. Kantarell is the only weak Agder result, and steinsopp the
+/// only one tested in the north.
+priv fn fixture_report() -> str {
+    let habitat = ""
+    let frozen = ""
+    let slugs = SLUGS.split(",")
+    for i in 0..slugs.len() {
+        let slug = slugs[i]
+        let sep = if i == 0 { "" } else { "," }
+        let low = if i == 0 { "0.469" } else { "0.61" }
+        let score = "\"n_pos\":193,\"ci95\":[0.547,0.656],\"top_decile_lift\":1.2"
+        let north = if i == 1 { "\"n_pos\":193,\"pooled_cv\":{\"auc\":0.603,$score},\"zero_shot\":{\"auc\":0.552,$score}" } else { "\"n_pos\":5,\"skipped\":\"few\"" }
+        habitat.push("$sep\"$slug\":{\"northern_norway\":{$north},\"zero_shot_agder_transfer\":{\"n_pos\":20,\"auc\":0.65,\"ci95\":[$low,0.7],\"top_decile_lift\":1.2}}")
+        frozen.push("$sep\"$slug\":{\"northern_norway\":{\"n_pos\":3},\"n_2026_finds\":202,\"habitat_auc\":0.726,\"habitat_ci95\":[0.689,0.765],\"habitat_top_decile_lift\":2.71,\"timing_year_concordance\":0.469,\"timing_week_concordance\":0.579}")
+    }
+    let counts = "{\"targets_2017_2025\":{\"northern_norway_lat_ge_65_5\":2362},\"targets_2026\":{\"northern_norway_lat_ge_65_5\":256}}"
+    let timing = "{\"all_species\":{\"zero_shot_2017_2025\":{\"n_finds\":2357,\"year\":0.494,\"week\":0.73}}}"
+    "{\"n_targets_2017_2025\":11580,\"n_terrestrial_bg_2017_2025\":9832,\"record_counts\":$counts,\"timing_northern_norway\":$timing,\"habitat\":{$habitat},\"prospective_2026_frozen\":{$frozen}}"
+}
+
+priv fn manifest_with(list: str) -> str {
+    let species = ""
+    let slugs = list.split(",")
+    for i in 0..slugs.len() {
+        let sp = soppsted.Species {
+            slug: slugs[i].clone(), name: "K${slugs[i]}", scientific: "Cantharellus cibarius",
+            detectability: 0.8, season_start_doy: 165, season_end_doy: 315,
+        }
+        species.push("${if i == 0 { "" } else { "," }}${std.json.encode(sp)}")
+    }
+    let hab = std.text.join(["\"hab$i.pmtiles\"" for i in 0..(slugs.len() + 3) / 4], ",")
+    let tiles = "{\"minzoom\":5,\"maxzoom\":11,\"bounds\":[4.5,57.9,31.3,71.25],\"archives\":{\"hab\":[$hab],\"meta\":\"m\",\"extra\":\"e\",\"terrain\":\"t\",\"trails\":\"s\"}}"
+    let seasons = std.text.join(["\"${s.slug()}\":{\"file\":\"${s.slug()}.bin\",\"dates\":[\"2024-09-11\",\"2024-09-15\"]}" for s in soppsted.ALL_SEASONS], ",")
+    let year = "{\"file\":\"timing_2026.bin\",\"dates\":[\"2026-09-18\",\"2026-09-19\"],\"trained_on_year\":false}"
+    let places = "{\"Hele Norge\":[15.0,65.0,5.0],\"Oslomarka\":[10.72,60.02,10.2],\"Tromsø\":[18.95,69.65,10.0]}"
+    let cells = "{\"id\":[0,1],\"lat\":[60.02,69.7],\"lon\":[10.72,18.9],\"alt\":[332,90]}"
+    "{\"generated_at\":\"2024-09-11T06:00:00+00:00\",\"base_url\":\"$DATA_HOST\",\"species\":[$species],\"tiles\":$tiles,\"bookmarks\":$places,\"weather_cells\":$cells,\"timelines\":{$seasons},\"daily_seasons\":{\"2026\":$year}}"
+}
+
+/// Two cells and two days for `species` species, with the index 1.25 everywhere.
+priv fn timing_for(species: u64) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("SCTG")
+    for n in [1u64, 2, species, 4, 2] { b.push_u32_le(n.to_u32()) }
+    for _ in 0..2 * species * 4 * 2 { b.push_byte(50) }
+    for _ in 0..2 * 2 * 8 { b.push_byte(0) }
+    let out: Vec<u8> = []
+    out.push_bytes(b)
+    out
+}
+
+priv fn write_inputs() -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dirs: [str; 7] = ["content", "js/vendor", "public/data", "public/fonts", "site", "target", "vendor/blood-web/js"]
+    for d in dirs { std.sys.Fs.make_dir_all(d)? }
+    std.sys.write_text(REPORT_FILE, fixture_report())?
+    write_data(SLUGS)?
+    std.sys.write_text(STYLES_FILE, "body{margin:0}")?
+    std.sys.write_text(WASM_FILE, "wasm")?
+    std.sys.write_text(RUNTIME_FILE, "export {}")?
+    // The same ways to load each other as the real ones have.
+    write_script("panel.js", "import { snap } from \"./sheet.js\";")?
+    write_script("sheet.js", "export const snap = 1;")?
+    write_script("map-bridge.js", "import { Forest } from \"./tiles.js\";\nnew Worker(new URL(\"./png-worker.js\", import.meta.url));\nload(new URL(\"./vendor/maplibre-gl.js\", import.meta.url));\nawait import(\"./archive.js\");")?
+    write_script("tiles.js", "import {\n  needsTrees,\n} from \"./rasters.js\";")?
+    write_script("png-worker.js", "import { openArchive } from \"./archive.js\";\nimport { decodePng } from \"./rasters.js\";")?
+    write_script("archive.js", "import { PMTiles } from \"./vendor/pmtiles.js\";")?
+    write_script("rasters.js", "export const needsTrees = 1, decodePng = 2;")?
+    write_script("vendor/pmtiles.js", "export class PMTiles {}")?
+    write_script("vendor/maplibre-gl.js", "load(\"./not-ours.js\")")?
+    write_script("vendor/maplibre-gl.css", ".maplibregl-map{}")?
+}
+
+priv fn write_script(file: str, text: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text("$SCRIPT_DIR/$file", text)?
+}
+
+/// Builds the site in `out` and returns the names in its `assets`, in order.
+priv fn build_assets(out: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, BadInput } {
+    let _ = build_site(out, "https://soppsted.example")?
+    [e.name.clone() for e in std.sys.Fs.list("$out/assets")?]
+}
+
+/// The one of `names` that is `<stem>.<hash>.<ext>`.
+priv fn hashed(names: [str], stem: str, ext: str) -> str {
+    for n in names { if n.starts_with("$stem.") && n.ends_with(".$ext") { return n.clone() } }
+    ""
+}
+
+priv fn write_data(list: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(MANIFEST_FILE, manifest_with(list))?
+    std.sys.Fs.write(TIMING_FILE, timing_for(list.split(",").len()))?
+}
+
+test "only the map page ships scripts, and every page is styled Norwegian" {
+    provide { std.sys.MemFs } {
+        write_inputs()?
+        let rep = build_site("dist", "https://soppsted.example")?
+        assert rep.runtime_emitted
+        assert rep.runtime_url.starts_with("/assets/blood-dom.")
+
+        let home = std.sys.Fs.read_text("dist/index.html")?
+        assert home.contains(rep.runtime_url)
+        assert home.contains("/assets/soppsted.")
+        assert home.contains("src=\"/assets/map-bridge.")
+        assert home.contains("id=\"map\"")
+        // What the map starts from, and the way to every place without a search.
+        assert home.contains("data-view=\"10.72,60.02,10.2\"") && home.contains("data-bounds=\"4.5,57.9,31.3,71.25\"")
+        assert home.contains("data-at=\"18.95,69.65,10") && home.contains("Hele Norge") && home.contains("Søk sted, skog eller kommune …")
+        // Server-rendered numbers, not an empty shell.
+        assert home.contains("Kkantarell") && home.contains("19. sep. 2026")
+        assert home.contains("Vær nær Oslomarka") && home.contains("1,25×")
+        assert home.contains("Registrer sopp") && home.contains("src=\"/assets/panel.")
+        assert home.contains("etter åtte norske matsopper")
+        for name in ["street", "topo", "satellite", "sharp", "hybrid"] { assert home.contains("data-basemap=\"$name\"") }
+        for part in ["data-terrain=\"3d\"", "id=\"nib\"", "id=\"rail-tab\"", "Rutenett", "Synlighet"] { assert home.contains(part) }
+
+        let still: [str; 3] = ["dist/metode/index.html", "dist/personvern/index.html", "dist/404.html"]
+        for path in still {
+            let html = std.sys.Fs.read_text(path)?
+            assert !html.contains("<script")
+            assert !html.contains(".wasm")
+            assert html.contains("<html lang=\"nb\"")
+            assert html.contains("/assets/styles.")
+            assert html.contains("digitalsoppkontroll.no")
+        }
+        // What Facebook shows for a link.
+        for path in ["dist/index.html", "dist/metode/index.html", "dist/personvern/index.html"] {
+            let html = std.sys.Fs.read_text(path)?
+            for name in ["og:title", "og:description", "og:url", "og:type"] { assert html.contains("property=\"$name\"") }
+            assert html.contains("content=\"https://soppsted.example/og-image.png\"") && html.contains("content=\"nb_NO\"") && html.contains("content=\"summary_large_image\"")
+        }
+    }
+}
+
+test "sitemap, robots, headers, manifest and data are written" {
+    provide { std.sys.MemFs } {
+        write_inputs()?
+        let _ = build_site("dist", "https://soppsted.example")?
+        let map = std.sys.Fs.read_text("dist/sitemap.xml")?
+        assert map.contains("https://soppsted.example/metode/")
+        assert !map.contains("404")
+        let files: [str; 3] = ["dist/robots.txt", "dist/build-manifest.json", "dist/data/norway_manifest.json"]
+        for f in files { assert std.sys.Fs.exists(f)? }
+        let headers = std.sys.Fs.read_text("dist/_headers")?
+        assert headers.contains("wasm-unsafe-eval")
+        assert headers.contains("nosniff")
+        assert headers.contains("/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n")
+        assert !headers.contains(".js")
+        // Tiles are fetched and decoded in blob workers, so each host needs both directives.
+        let hosts: [str; 8] = [
+            DATA_HOST,
+            "https://cache.kartverket.no", "https://tiles.openfreemap.org", "https://server.arcgisonline.com", "https://clarity.maptiles.arcgis.com",
+            "https://wayback.maptiles.arcgis.com", "https://s3.amazonaws.com", "https://tilecache.norgeibilder.no",
+        ]
+        for h in hosts { assert headers.split(h).len() == 3 }
+        // The search is only fetched.
+        assert headers.split(SEARCH_HOST).len() == 2 && headers.contains("geolocation=(self)")
+        assert headers.contains("worker-src 'self' blob:;")
+    }
+}
+
+test "scripts are only published with a hash, and load each other by it" {
+    provide { std.sys.MemFs } {
+        write_inputs()?
+        let names = build_assets("dist")?
+        for file in ["panel", "sheet", "map-bridge", "tiles", "png-worker", "archive", "rasters", "pmtiles", "maplibre-gl"] {
+            // `<stem>.<12 hex>.js`
+            assert hashed(names, file, "js").len() == file.len() + 16
+        }
+        for e in std.sys.Fs.list("dist")? { assert !e.name.ends_with(".js") }
+
+        let bridge = std.sys.Fs.read_text("dist/assets/${hashed(names, "map-bridge", "js")}")?
+        assert bridge.contains("from \"./${hashed(names, "tiles", "js")}\"")
+        assert bridge.contains("new URL(\"./${hashed(names, "png-worker", "js")}\", import.meta.url)")
+        assert bridge.contains("new URL(\"./${hashed(names, "maplibre-gl", "js")}\", import.meta.url)")
+        assert bridge.contains("import(\"./${hashed(names, "archive", "js")}\")")
+        assert std.sys.Fs.read_text("dist/assets/${hashed(names, "archive", "js")}")?.contains("from \"./${hashed(names, "pmtiles", "js")}\"")
+        // A library is left alone.
+        assert std.sys.Fs.read_text("dist/assets/${hashed(names, "maplibre-gl", "js")}")?.contains("\"./not-ours.js\"")
+
+        let home = std.sys.Fs.read_text("dist/index.html")?
+        for name in [hashed(names, "panel", "js"), hashed(names, "map-bridge", "js"), hashed(names, "maplibre-gl", "css")] { assert home.contains("\"/assets/$name\"") }
+    }
+}
+
+test "a changed script renames everything that leads to it, and nothing else" {
+    provide { std.sys.MemFs } {
+        write_inputs()?
+        let before = build_assets("dist")?
+        let home = std.sys.Fs.read_text("dist/index.html")?
+        write_script("rasters.js", "export const needsTrees = 3, decodePng = 2;")?
+        let after = build_assets("dist2")?
+        for file in ["rasters", "tiles", "png-worker", "map-bridge"] { assert hashed(before, file, "js") != hashed(after, file, "js") }
+        for file in ["panel", "sheet", "archive", "pmtiles", "maplibre-gl", "blood-dom"] { assert hashed(before, file, "js") == hashed(after, file, "js") }
+        let new_home = std.sys.Fs.read_text("dist2/index.html")?
+        assert new_home != home
+        assert new_home == home.replace(hashed(before, "map-bridge", "js"), hashed(after, "map-bridge", "js"))
+
+        // Two steps down, and in a library.
+        write_script("vendor/pmtiles.js", "export class PMTiles { a = 1 }")?
+        let last = build_assets("dist3")?
+        for file in ["pmtiles", "archive", "png-worker", "map-bridge"] { assert hashed(after, file, "js") != hashed(last, file, "js") }
+        assert hashed(after, "tiles", "js") == hashed(last, "tiles", "js")
+    }
+}
+
+test "a script that loads what is not there, or itself, stops the build" {
+    provide { std.sys.MemFs } {
+        write_inputs()?
+        write_script("rasters.js", "import \"./gone.js\";")?
+        assert blamed_file()? == "js/gone.js"
+        write_script("rasters.js", "import \"./tiles.js\";")?
+        assert blamed_file()? == "js/tiles.js"
+        assert !std.sys.Fs.exists("dist")?
+    }
+}
+
+test "the privacy page names everyone the map can contact" {
+    provide { std.sys.MemFs } {
+        write_inputs()?
+        let _ = build_site("dist", "https://soppsted.example")?
+        let html = std.sys.Fs.read_text("dist/personvern/index.html")?
+        let names: [str; 8] = ["data.soppsted.com", "Cloudflare", "ws.geonorge.no", "Kartverket", "OpenFreeMap", "Esri", "Amazon Web Services", "Norge i bilder"]
+        for n in names { assert html.contains(n) }
+        assert html.contains("kun på åpne kart- og satellittdata") && html.contains("ingen hemmelige soppsteder deles noensinne")
+    }
+}
+
+test "method page shows the report's numbers and names weak transfers" {
+    provide { std.sys.MemFs } {
+        write_inputs()?
+        let _ = build_site("dist", "https://soppsted.example")?
+        let html = std.sys.Fs.read_text("dist/metode/index.html")?
+        assert html.contains("0,73 (0,69–0,77)") || html.contains("0,73 (0,69–0,76)")
+        assert html.contains("11\u{a0}580")
+        assert html.contains("For kkantarell kan vi ikke utelukke")
+        assert html.contains("126\u{a0}448 km²") && html.contains("2 værpunkter")
+        // The north, with the species it cannot be tested for.
+        assert html.contains("65,5° N") && html.contains("2\u{a0}362 funn") && html.contains("0,60 (0,55–0,66)")
+        assert html.contains("For kkantarell, ktraktkantarell") && html.contains("riktig uke i 73 %")
+    }
+}
+
+test "a new species without backtest numbers is named, not invented" {
+    provide { std.sys.MemFs } {
+        write_inputs()?
+        write_data("$SLUGS,smorsopp,rodskrubb")?
+        let _ = build_site("dist", "https://soppsted.example")?
+        assert std.sys.Fs.read_text("dist/index.html")?.contains("etter ti norske matsopper")
+        let html = std.sys.Fs.read_text("dist/metode/index.html")?
+        assert html.contains("funn av de åtte artene")
+        assert html.contains("Testen dekker ikke ksmorsopp og krodskrubb ennå")
+    }
+}
+
+test "a missing input stops the build before anything is written" {
+    provide { std.sys.MemFs } {
+        write_inputs()?
+        std.sys.Fs.remove(WASM_FILE)?
+        let blamed = try { let _ = build_site("dist", "")?; "" } catch {
+            BadInput { path, .. } => path
+            _ => ?
+        }
+        assert blamed == WASM_FILE
+        assert !std.sys.Fs.exists("dist")?
+    }
+}
+
+test "a manifest without the year the page opens on stops the build" {
+    provide { std.sys.MemFs } {
+        write_inputs()?
+        std.sys.write_text(MANIFEST_FILE, manifest_with(SLUGS).replace("\"2026\":", "\"2025\":").replace("2026-09-1", "2025-09-1"))?
+        assert blamed_file()? == TIMING_FILE
+    }
+}
+
+test "data that does not belong together, or is somewhere the policy forbids, stops the build" {
+    provide { std.sys.MemFs } {
+        write_inputs()?
+        std.sys.Fs.write(TIMING_FILE, timing_for(3))?
+        assert blamed_file()? == TIMING_FILE
+        std.sys.write_text(MANIFEST_FILE, manifest_with(SLUGS).replace(DATA_HOST, "https://example.org"))?
+        assert blamed_file()? == MANIFEST_FILE
+    }
+}
+
+priv fn blamed_file() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { let _ = build_site("dist", "")?; "" } catch {
+        BadInput { path, .. } => path
+        _ => ?
+    }
+}

@@ -1,0 +1,1017 @@
+/// State and reducer. The map script reads `data-sopp-*` attributes on `<html>`, and answers through
+/// hidden inputs. It also fetches the national files, which are binary: it hands over the manifest,
+/// and cuts out the weather cells the island asks for.
+namespace sopp_island
+
+/// Where the diary is in the browser's `localStorage`.
+pub const DIARY_KEY: str = "soppsted.dagbok"
+pub const LOAD_DIARY: u32 = 1
+/// Reads the diary back after it was saved, since a browser may refuse without saying so.
+pub const CHECK_DIARY: u32 = 2
+
+/// What the page opens on: the only autumn the model never learned from.
+pub const START_YEAR: u64 = 2026
+/// The bookmark the page opens on.
+pub const START: str = "Oslomarka"
+
+@derive(Copy, Eq, Show)
+pub enum Load {
+    /// Only the place and season embedded in the page are available so far.
+    Partial
+    Ready
+    Failed
+}
+
+/// A clicked point, with what the map rasters say about it.
+pub struct Pick {
+    pub at: soppsted.geo.LatLon
+    pub ground: Ground
+    pub class: soppsted.MoistureClass
+    pub trees: Trees
+    pub water_depth_cm: f64
+    /// How rich in lime the bedrock is, 1 to 5. 0 where nobody has mapped it.
+    pub lime: f64
+    pub elevation_m: f64
+    pub recent_clearcut: bool
+    pub trail_m: u64
+    pub naturskog_pct: f64
+    /// Habitat percentile (0..100) per species in `country.species`, or -1 where the map has not loaded
+    /// that species yet. Empty when the ground is not forest.
+    pub habitat: Vec<f64>
+}
+
+/// What NIBIO's forest map SR16 says grows at a point.
+@derive(Copy)
+pub enum Trees {
+    /// Shares in percent. Deciduous is every broadleaved tree.
+    Mix { spruce: f64, pine: f64, deciduous: f64 }
+    /// SR16 has no species here.
+    Unmapped
+    /// The archive did not load, or the manifest is from before there was one.
+    Missing
+}
+
+@derive(Copy, Eq, Show)
+pub enum Ground {
+    Forest
+    NotForest
+    /// Outside the forest map, or it has not loaded.
+    Unknown
+}
+
+/// How far the map zooms in on a patch from the list, or a place from the diary.
+const CLOSE_ZOOM: u64 = 15
+
+/// One of the best patches on the map right now, best first.
+@derive(Copy)
+pub struct Hotspot {
+    pub at: soppsted.geo.LatLon
+    /// Size in daa (1000 m²).
+    pub daa: u64
+    pub habitat_pct: u64
+    pub trail_m: u64
+}
+
+@derive(Copy, Eq, Show)
+pub enum HotspotList {
+    /// The map has not answered yet.
+    Waiting
+    Ready
+}
+
+/// Where the weather on the page is from: the middle of the map, or the point last opened.
+pub struct Place {
+    pub at: soppsted.geo.LatLon
+    /// The closest weather cell. None before the manifest is here.
+    pub cell: Option<u64>
+    /// What the visitor searched for, when that is what they are looking at.
+    pub name: str
+    /// Of the map.
+    pub zoom: f64
+}
+
+/// What the rail shows under species and date.
+@derive(Copy, Eq, Show)
+pub enum Page { Overview, Spot, Diary }
+
+/// What the overview shows on a phone, where there is room for one thing at a time.
+@derive(Copy, Eq, Show)
+pub enum Tab { Season, Patches, Filters }
+
+/// How far up the sheet on a phone is. `js/sheet.js` knows what that is in pixels.
+@derive(Copy, Eq, Show)
+pub enum Sheet {
+    /// Species, date and the way to everything else. An open report is never this low.
+    Compact
+    /// Half of the map is still open.
+    Peek
+    Full
+}
+
+pub fn Sheet.slug(x: Sheet) -> str {
+    match x {
+        .Compact => "compact"
+        .Peek => "peek"
+        .Full => "full"
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Look { Zones, Smooth, Cells }
+
+pub const ALL_LOOKS: [Look; 3] = [Look.Zones, Look.Smooth, Look.Cells]
+
+pub fn Look.slug(l: Look) -> str {
+    match l {
+        .Zones => "zones"
+        .Smooth => "smooth"
+        .Cells => "cells"
+    }
+}
+
+/// Percent, to begin with.
+const OPACITY: u64 = 90
+
+/// How the map draws, apart from which forest it shows.
+@derive(Copy)
+pub struct Style {
+    pub look: Look
+    /// Percent.
+    pub opacity: u64
+    /// Nothing until a switch is used: the map then picks what suits the base map.
+    pub roads: Option<bool>
+    pub trails: Option<bool>
+    /// What the map says it draws.
+    pub roads_on: bool
+    pub trails_on: bool
+}
+
+/// The trip being registered. Where it went is `State.pick`.
+pub struct Form {
+    pub found: bool
+    pub species: u64
+    pub date: std.time.Date
+    pub amount: soppsted.diary.Amount
+    pub name: str
+    pub note: str
+    /// The form is out of the way while the visitor points at the map.
+    pub pointing: bool
+    /// Waiting for the visitor's own position.
+    pub locating: bool
+    /// Why there is no place, or no position.
+    pub problem: str
+}
+
+
+pub struct State {
+    /// Index into `country.species`.
+    pub species: u64
+    pub moment: soppsted.national.Moment
+    pub country: soppsted.national.Country
+    pub place: Place
+    /// The weather cells received so far, at most one per cell and run.
+    pub series: Vec<soppsted.national.Cut>
+    /// The first of them came with the page, so it is as old as the page.
+    pub has_seed: bool
+    pub load: Load
+    /// A date without a map that was asked for. The closest one is shown.
+    pub missed_date: Option<std.time.Date>
+    pub page: Page
+    pub species_open: bool
+    pub hotspots_open: bool
+    pub filters_open: bool
+    pub tab: Tab
+    /// Only a phone has a sheet. A wide screen shows the whole rail.
+    pub sheet: Sheet
+    pub filter: soppsted.filter.Filter
+    pub style: Style
+    pub hotspots: Vec<Hotspot>
+    pub hotspot_list: HotspotList
+    pub pick: Option<Pick>
+    pub form: Option<Form>
+    pub book: soppsted.diary.Book
+    /// False until the stored diary has been read, or when it could not be understood.
+    pub diary_writable: bool
+    pub diary_damaged: bool
+    /// The browser did not keep what we saved.
+    pub diary_unsaved: bool
+    pub removed: Option<soppsted.diary.Visit>
+}
+
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    /// The manifest, or nothing if it could not be fetched.
+    Country
+    /// Weather cells the island asked for, or nothing if they could not be fetched.
+    Series
+    /// The map came to rest.
+    Moved
+    /// `1,0`: whether the map draws roads and trails.
+    Overlays
+    /// Why the visitor's position could not be found.
+    NotLocated
+    /// Another tab saved the diary.
+    DiaryChanged
+    Retry
+    ToggleSpecies
+    Species(u64)
+    Date
+    Step(bool)
+    /// 19 September of a year.
+    Autumn(u64)
+    Now
+    Day
+    TogglePatches
+    ToggleFilters
+    /// The quick choices on a phone.
+    OpenSeason
+    OpenHotspots
+    OpenFilters
+    /// `compact`, `peek` or `full`: where the visitor let go of the sheet.
+    Sheet
+    ToggleSheet
+    /// A press on the map above the full sheet.
+    LowerSheet
+    Tier(soppsted.filter.Tier)
+    ToggleRelative
+    ToggleClearcut
+    /// Metres; 0 is any distance.
+    TrailWithin(u64)
+    /// A `MoistureClass.index`, or anything else for all of them.
+    Moisture
+    Forest(soppsted.filter.Forest)
+    ResetFilters
+    Look(Look)
+    Opacity
+    ToggleRoads
+    ToggleTrails
+    Hotspots
+    GoTo(u64)
+    Picked
+    /// Takes the open point away, and goes back to the overview.
+    Back
+    /// Takes the point away, but stays in the form.
+    ClearPick
+    OpenDiary
+    Visit(u64)
+    Remove(u64)
+    Undo
+    OpenForm
+    CloseForm
+    FormFound(bool)
+    FormSpecies
+    FormDate
+    FormAmount(soppsted.diary.Amount)
+    FormName
+    FormNote
+    Point
+    StopPointing
+    Locate
+    Save
+}
+
+/// Empty when the text cannot be used; the view then says so.
+priv fn read_country(text: str) -> soppsted.national.Country {
+    soppsted.national.parse(text) catch {
+        std.json.Bad { .. } => soppsted.national.Country.empty()
+        soppsted.national.Invalid { .. } => soppsted.national.Country.empty()
+    }
+}
+
+/// What the site build embeds in the page: a cut-down manifest with the first place and season.
+pub fn seed(c: soppsted.national.Country, grid: soppsted.national.Grid) -> Option<str> {
+    for b in c.bookmarks {
+        if b.name != START { continue }
+        let cell = soppsted.national.nearest_cell(c.cells, b.at.lat, b.at.lon)
+        let .Some(series) = grid.cut(.Year(START_YEAR), cell) else { return .None }
+        for d in c.daily_seasons {
+            if d.year != START_YEAR { continue }
+            let dates = std.text.join(["\"${std.time.format_date(x)}\"" for x in d.dates], ",")
+            let place = "[${b.at.lon},${b.at.lat},${b.zoom}]"
+            return .Some("{\"species\":${std.json.encode(c.species)},\"bookmarks\":{\"${b.name}\":$place},\"daily_seasons\":{\"$START_YEAR\":{\"dates\":[$dates],\"trained_on_year\":${d.trained_on_year}}},\"series\":\"${series.encode()}\"}")
+        }
+    }
+    .None
+}
+
+priv fn seed_series(text: str, c: soppsted.national.Country) -> Vec<soppsted.national.Cut> {
+    let raw = try { std.json.Cursor.new(text).str_or("series", "")? } catch { std.json.Bad { .. } => return [] }
+    match move soppsted.national.decode_cuts(raw, c) {
+        .Some(list) => list
+        .None => []
+    }
+}
+
+priv fn autumn(year: u64) -> Option<std.time.Date> { (try std.time.parse_date("$year-09-19")).ok() }
+
+/// Used by both the site build and the browser, so the server-rendered markup and the first client
+/// frame are identical.
+pub fn init_state(seed: str) -> State {
+    let country = read_country(seed)
+    let series = seed_series(seed, country)
+    let place = Place { at: soppsted.geo.LatLon { lat: 60.02, lon: 10.72 }, cell: .None, name: "", zoom: 10.0 }
+    if country.bookmarks.len() > 0 {
+        place.at = country.bookmarks[0].at
+        place.zoom = country.bookmarks[0].zoom
+    }
+    if series.len() > 0 { place.cell = .Some(series[0].cell) }
+    let moment = soppsted.national.Moment { run: .Year(START_YEAR), day: 0 }
+    if autumn(START_YEAR) is .Some(d) { moment = country.closest_date(d) ?? moment }
+    State {
+        species: 0
+        moment
+        country: move country
+        place: move place
+        has_seed: series.len() > 0
+        series: move series
+        load: .Partial
+        missed_date: .None
+        page: .Overview
+        species_open: false
+        hotspots_open: false
+        filters_open: false
+        tab: .Season
+        sheet: .Compact
+        filter: soppsted.filter.Filter {}
+        style: Style { look: .Zones, opacity: OPACITY, roads: .None, trails: .None, roads_on: false, trails_on: false }
+        hotspots: []
+        hotspot_list: .Waiting
+        pick: .None
+        form: .None
+        book: soppsted.diary.Book.empty()
+        diary_writable: false
+        diary_damaged: false
+        diary_unsaved: false
+        removed: .None
+    }
+}
+
+/// Effects to run right after mounting. The view attribute also tells the map script that the island
+/// is listening.
+pub fn start(s: State, mut cmds: web.Cmds<Msg>) {
+    cmds.storage_get(LOAD_DIARY, DIARY_KEY)
+    publish_view(s, mut cmds)
+}
+
+// ── Reading the state ────────────────────────────────────────────────────────
+
+/// The weather of a run in a cell, by position in `series`.
+pub fn State.series_in(s: State, run: soppsted.national.Run, cell: u64) -> Option<u64> {
+    for i in 0..s.series.len() {
+        if s.series[i].cell == cell && s.series[i].run == run { return .Some(i) }
+    }
+    .None
+}
+
+/// The series the page shows.
+pub fn State.current(s: State) -> Option<u64> {
+    let .Some(cell) = s.place.cell else { return .None }
+    s.series_in(s.moment.run, cell)
+}
+
+/// The weather cell for a position, once the manifest is here.
+pub fn State.cell_at(s: State, at: soppsted.geo.LatLon) -> Option<u64> {
+    if s.country.cells.len() == 0 { return .None }
+    .Some(soppsted.national.nearest_cell(s.country.cells, at.lat, at.lon))
+}
+
+/// The selected species. Blank only when the embedded data could not be read.
+pub fn State.chosen(s: State) -> soppsted.Species { s.species_at(s.species) }
+
+pub fn State.species_at(s: State, i: u64) -> soppsted.Species {
+    if i < s.country.species.len() { return s.country.species[i].clone() }
+    soppsted.Species { slug: "", name: "Sopp", scientific: "", detectability: 0.7, season_start_doy: 1, season_end_doy: 365 }
+}
+
+/// The ground the numbers are for: that of the open point, or else ordinary forest.
+pub fn State.shown_class(s: State) -> soppsted.MoistureClass {
+    match s.pick { .Some(p) => p.class, .None => .MesicSlope }
+}
+
+/// Fruiting index for a point on a day, in the point's own weather.
+pub fn State.index_at(s: State, p: Pick, species: u64, when: soppsted.national.Moment) -> Option<f64> {
+    let .Some(cell) = s.cell_at(p.at) else { return .None }
+    let .Some(i) = s.series_in(when.run, cell) else { return .None }
+    .Some(s.series[i].at(species, p.class, when.day))
+}
+
+/// The index the page shows for a species.
+pub fn State.index_now(s: State, species: u64) -> Option<f64> {
+    let .Some(i) = s.current() else { return .None }
+    .Some(s.series[i].at(species, s.shown_class(), s.moment.day))
+}
+
+pub fn State.date(s: State) -> Option<std.time.Date> {
+    let dates = s.country.run_dates(s.moment.run)
+    if s.moment.day >= dates.len() { return .None }
+    .Some(dates[s.moment.day])
+}
+
+/// What the model says about a trip: how good the place is, and how good the day was.
+pub fn State.opinion(s: State, p: Pick, species: u64, date: std.time.Date) -> soppsted.diary.Opinion {
+    let index: Option<f64> = match s.country.find_date(date) {
+        .Some(m) => s.index_at(p, species, m)
+        .None => .None
+    }
+    soppsted.diary.Opinion { habitat: p.habitat_of(species), index }
+}
+
+/// How many choices about the map differ from what the page opens with.
+pub fn State.map_choices(s: State) -> u64 {
+    let n = s.filter.extras()
+    if !(s.filter.tier is .All) { n += 1 }
+    if !(s.style.look is .Zones) { n += 1 }
+    if s.style.opacity != OPACITY { n += 1 }
+    if s.style.roads.is_some() { n += 1 }
+    if s.style.trails.is_some() { n += 1 }
+    n
+}
+
+// ── Telling the map ──────────────────────────────────────────────────────────
+
+/// `data-sopp-view`: species slug, run and day.
+pub fn State.view_attr(s: State) -> str { "${s.chosen().slug}|${s.moment.run.key()}|${s.moment.day}" }
+
+/// `data-sopp-filter`: which forest to show, as `Filter.encode_for_view` writes it.
+priv fn publish_view(s: State, mut cmds: web.Cmds<Msg>) {
+    cmds.set_doc_attr("data-sopp-filter", s.filter.encode_for_view())
+    cmds.set_doc_attr("data-sopp-view", s.view_attr())
+}
+
+/// `data-sopp-look`: `zones|90|auto|on`, the style, its strength in percent, roads and trails.
+priv fn publish_look(s: State, mut cmds: web.Cmds<Msg>) {
+    cmds.set_doc_attr("data-sopp-look", "${s.style.look.slug()}|${s.style.opacity}|${switch_word(s.style.roads)}|${switch_word(s.style.trails)}")
+}
+
+priv fn switch_word(x: Option<bool>) -> str {
+    match x { .None => "auto", .Some(on) => if on { "on" } else { "off" } }
+}
+
+/// `data-sopp-cells`: `run|cell,cell,…`, one after another with a `;` between: the weather the page
+/// needs and does not have. That is the place on display, the open point, and the day in the form.
+priv fn ask_for_series(s: State, mut cmds: web.Cmds<Msg>) {
+    if s.country.cells.len() == 0 { return }
+    let points: Vec<soppsted.geo.LatLon> = [s.place.at]
+    if s.pick is .Some(p) { points.push(p.at) }
+    let runs: Vec<soppsted.national.Run> = [s.moment.run]
+    if s.form is .Some(f) && s.country.find_date(f.date) is .Some(m) && m.run != s.moment.run { runs.push(m.run) }
+    let asked: Vec<str> = []
+    for run in runs {
+        let wanted: Vec<u64> = []
+        for at in points {
+            let cell = soppsted.national.nearest_cell(s.country.cells, at.lat, at.lon)
+            let have = match s.series_in(run, cell) { .Some(i) => !(s.has_seed && i == 0), .None => false }
+            if !have && !wanted.contains(cell) { wanted.push(cell) }
+        }
+        if !wanted.is_empty() { asked.push("${run.key()}|${std.text.join(["$c" for c in wanted], ",")}") }
+    }
+    if !asked.is_empty() { cmds.set_doc_attr("data-sopp-cells", std.text.join(asked, ";")) }
+}
+
+/// Shows the weather for another place.
+priv fn move_to(mut s: State, at: soppsted.geo.LatLon, name: str, mut cmds: web.Cmds<Msg>) {
+    s.place.at = at
+    s.place.name = name.clone()
+    // Until the manifest is here, the embedded cell is all there is.
+    if s.cell_at(at) is .Some(cell) { s.place.cell = .Some(cell) }
+    ask_for_series(s, mut cmds)
+}
+
+/// Shows another day.
+priv fn show_moment(mut s: State, m: soppsted.national.Moment, mut cmds: web.Cmds<Msg>) {
+    s.moment = m
+    s.missed_date = .None
+    publish_view(s, mut cmds)
+    ask_for_series(s, mut cmds)
+}
+
+priv fn show_date(mut s: State, wanted: std.time.Date, mut cmds: web.Cmds<Msg>) {
+    let .Some(m) = s.country.closest_date(wanted) else { return }
+    show_moment(mut s, m, mut cmds)
+    if s.date() != .Some(wanted) { s.missed_date = .Some(wanted) }
+}
+
+/// `data-sopp-spots`: one `lat,lon,found,name` line per place in the diary, for the map markers.
+priv fn publish_spots(s: State, mut cmds: web.Cmds<Msg>) {
+    let lines: Vec<str> = []
+    for v in s.book.visits {
+        let name = if v.name.is_empty() { s.country.species_name(v.species) } else { v.name.clone() }
+        lines.push("${point_attr(v.at)},${if v.amount.is_some() { "1" } else { "0" }},$name")
+    }
+    cmds.set_doc_attr("data-sopp-spots", std.text.join(lines, "\n"))
+}
+
+/// `data-sopp-pick`: the open point. The map marks it, and looks it up if it does not know it. A third
+/// number is a zoom level, and asks the map to fly there. The word `best` after that lets it settle on
+/// the best cell nearby.
+priv fn point_attr(at: soppsted.geo.LatLon) -> str {
+    "${std.text.fmt_f64_fixed(at.lat, 6)},${std.text.fmt_f64_fixed(at.lon, 6)}"
+}
+
+priv fn close_pick(mut s: State, mut cmds: web.Cmds<Msg>) {
+    s.pick = .None
+    if s.page is .Spot { s.page = .Overview }
+    cmds.remove_doc_attr("data-sopp-pick")
+}
+
+/// Leaves the report or the diary, and gives the map its room back.
+priv fn go_back(mut s: State, mut cmds: web.Cmds<Msg>) {
+    close_pick(mut s, mut cmds)
+    s.page = .Overview
+    s.sheet = .Compact
+    s.removed = .None
+}
+
+/// The sheet let go of at the bottom. A report goes away with it, so no marker is left on the map
+/// without a way to remove it.
+priv fn lower(mut s: State, mut cmds: web.Cmds<Msg>) { if s.page is .Spot { go_back(mut s, mut cmds) } else { s.sheet = .Compact } }
+
+/// From full height, down to where the map can be used.
+priv fn rest(mut s: State) { s.sheet = if s.page is .Spot { .Peek } else { .Compact } }
+
+/// Lifts the sheet if it is folded. One that is up already stays where the visitor put it.
+priv fn lift(mut s: State) { if s.sheet is .Compact { s.sheet = .Peek } }
+
+/// Pressing the choice that is already open folds the sheet.
+priv fn open_tab(mut s: State, tab: Tab) {
+    if s.page is .Overview && s.tab == tab && !(s.sheet is .Compact) {
+        s.sheet = .Compact
+        return
+    }
+    s.page = .Overview
+    s.tab = tab
+    s.removed = .None
+    lift(mut s)
+}
+
+/// `data-sopp-form`: `open`, or `pointing` while the visitor points at the map.
+priv fn publish_form(s: State, mut cmds: web.Cmds<Msg>) {
+    match s.form {
+        .Some(f) => cmds.set_doc_attr("data-sopp-form", if f.pointing { "pointing" } else { "open" })
+        .None => cmds.remove_doc_attr("data-sopp-form")
+    }
+}
+
+priv fn save_diary(mut s: State, mut cmds: web.Cmds<Msg>) {
+    if s.diary_writable {
+        cmds.storage_set(DIARY_KEY, soppsted.diary.encode_book(s.book))
+        cmds.storage_get(CHECK_DIARY, DIARY_KEY)
+    }
+    publish_spots(s, mut cmds)
+}
+
+// ── The reducer ──────────────────────────────────────────────────────────────
+
+pub fn on(mut s: State, move msg: Msg, ev: web.Event, mut cmds: web.Cmds<Msg>) {
+    match msg {
+        .Country => take_country(mut s, read_country(ev.value), mut cmds),
+        .Series => take_series(mut s, ev.value),
+        .Moved => {
+            if parse_place(ev.value) is .Some(p) {
+                s.place.zoom = p.zoom
+                // The open report is about its own place, wherever the map is dragged.
+                if s.pick.is_none() { move_to(mut s, p.at, p.name, mut cmds) }
+            }
+        }
+        .Overlays => {
+            s.style.roads_on = ev.value.starts_with("1")
+            s.style.trails_on = ev.value.ends_with("1")
+        }
+        .NotLocated => {
+            if std.mem.replace(mut s.form, .None) is .Some(f) {
+                let form = f
+                form.locating = false
+                form.problem = ev.value.clone()
+                s.form = .Some(form)
+            }
+        }
+        .DiaryChanged => {
+            load_diary(mut s, ev.value)
+            s.removed = .None
+            publish_spots(s, mut cmds)
+        }
+        .Retry => {
+            s.load = .Partial
+            // The map script starts over, and answers with the manifest.
+            cmds.set_doc_attr("data-sopp-retry", "1")
+        }
+        .ToggleSpecies => s.species_open = !s.species_open,
+        .Species(i) => {
+            s.species_open = false
+            if i < s.country.species.len() && i != s.species {
+                s.hotspots = []
+                s.hotspot_list = .Waiting
+                s.species = i
+                publish_view(s, mut cmds)
+            }
+        }
+        .Date => { if typed_date(ev.value) is .Some(d) { show_date(mut s, d, mut cmds) } }
+        .Step(forward) => {
+            if s.date() is .Some(d) && s.country.step_date(d, forward) is .Some(m) { show_moment(mut s, m, mut cmds) }
+        }
+        .Autumn(year) => { if autumn(year) is .Some(d) { show_date(mut s, d, mut cmds) } }
+        .Now => show_moment(mut s, soppsted.national.Moment { run: .Timeline(.Live), day: 0 }, mut cmds),
+        .Day => {
+            let days = s.country.run_dates(s.moment.run).len()
+            let wanted = std.num.parse_u64(ev.value) ?? s.moment.day
+            if days > 0 { show_moment(mut s, soppsted.national.Moment { run: s.moment.run, day: std.num.min(wanted, days - 1) }, mut cmds) }
+        }
+        .TogglePatches => s.hotspots_open = !s.hotspots_open,
+        .ToggleFilters => s.filters_open = !s.filters_open,
+        .OpenSeason => open_tab(mut s, .Season),
+        .OpenHotspots => {
+            s.hotspots_open = true
+            open_tab(mut s, .Patches)
+        }
+        .OpenFilters => {
+            s.filters_open = true
+            open_tab(mut s, .Filters)
+        }
+        .Sheet => {
+            if ev.value == "full" { s.sheet = .Full }
+            else if ev.value == "peek" { s.sheet = .Peek }
+            else if ev.value == "compact" { lower(mut s, mut cmds) }
+        }
+        .ToggleSheet => {
+            if !(s.sheet is .Full) { s.sheet = if s.sheet is .Compact { .Peek } else { .Full } }
+            else { rest(mut s) }
+        }
+        .LowerSheet => rest(mut s),
+        .Tier(t) => {
+            s.filter.tier = t
+            publish_view(s, mut cmds)
+        }
+        .ToggleRelative => {
+            s.filter.regional_relative = !s.filter.regional_relative
+            publish_view(s, mut cmds)
+        }
+        .ToggleClearcut => {
+            s.filter.hide_clearcut = !s.filter.hide_clearcut
+            publish_view(s, mut cmds)
+        }
+        .TrailWithin(metres) => {
+            s.filter.max_trail_m = metres
+            publish_view(s, mut cmds)
+        }
+        .Moisture => {
+            let class = std.num.parse_u64(ev.value) ?? soppsted.CLASS_COUNT
+            s.filter.moisture = if class < soppsted.CLASS_COUNT { .Some(soppsted.MoistureClass.from_index(class)) } else { .None }
+            publish_view(s, mut cmds)
+        }
+        .Forest(f) => {
+            s.filter.forest = f
+            publish_view(s, mut cmds)
+        }
+        .ResetFilters => {
+            s.filter = soppsted.filter.Filter { tier: s.filter.tier }
+            publish_view(s, mut cmds)
+        }
+        .Look(l) => {
+            s.style.look = l
+            publish_look(s, mut cmds)
+        }
+        .Opacity => {
+            s.style.opacity = std.num.min<u64>(std.num.parse_u64(ev.value) ?? s.style.opacity, 100)
+            publish_look(s, mut cmds)
+        }
+        .ToggleRoads => {
+            s.style.roads = .Some(!s.style.roads_on)
+            publish_look(s, mut cmds)
+        }
+        .ToggleTrails => {
+            s.style.trails = .Some(!s.style.trails_on)
+            publish_look(s, mut cmds)
+        }
+        .Hotspots => {
+            if parse_hotspots(ev.value) is .Some(list) {
+                s.hotspots = list
+                s.hotspot_list = .Ready
+            }
+        }
+        .GoTo(i) => {
+            // The map answers with the point, which opens it.
+            if i < s.hotspots.len() { cmds.set_doc_attr("data-sopp-pick", "${point_attr(s.hotspots[i].at)},$CLOSE_ZOOM,best") }
+        }
+        .Picked => { if parse_pick(ev.value, s.country.species.len()) is .Some(p) { take_pick(mut s, move p, mut cmds) } }
+        .Back => go_back(mut s, mut cmds),
+        .ClearPick => {
+            // The report behind the form goes with it.
+            if s.page is .Spot { s.sheet = .Compact }
+            close_pick(mut s, mut cmds)
+        }
+        .OpenDiary => {
+            let there = s.page is .Diary && !(s.sheet is .Compact)
+            close_pick(mut s, mut cmds)
+            s.page = .Diary
+            if there { s.sheet = .Compact } else { lift(mut s) }
+        }
+        .Visit(id) => {
+            for v in s.book.visits { if v.id == id { cmds.set_doc_attr("data-sopp-pick", "${point_attr(v.at)},$CLOSE_ZOOM") } }
+        }
+        .Remove(id) => {
+            for v in s.book.visits { if v.id == id { s.removed = .Some(v.clone()) } }
+            s.book.visits.retain({ v => v.id != id })
+            save_diary(mut s, mut cmds)
+        }
+        .Undo => {
+            match std.mem.replace(mut s.removed, .None) {
+                .Some(v) => s.book.visits.push(v)
+                .None => return
+            }
+            save_diary(mut s, mut cmds)
+        }
+        .CloseForm => {
+            s.form = .None
+            // A place pointed out for the trip is still open, so show what is known about it.
+            if s.pick.is_some() {
+                s.page = .Spot
+                lift(mut s)
+            }
+            publish_form(s, mut cmds)
+        }
+        .OpenForm => open_form(mut s, mut cmds),
+        .Save => save_form(mut s, mut cmds),
+        _ => edit_form(mut s, msg, ev, mut cmds),
+    }
+}
+
+/// The form opens on what the map shows.
+priv fn open_form(mut s: State, mut cmds: web.Cmds<Msg>) {
+    let .Some(shown) = s.date() else { return }
+    // Nobody has been on a trip in the days ahead.
+    let live = s.country.dates(.Live)
+    let date = if s.moment.run == .Timeline(.Live) && live.len() > 0 { live[0] } else { shown }
+    s.species_open = false
+    s.form = .Some(Form { found: true, species: s.species, date, amount: .Few, name: "", note: "", pointing: false, locating: false, problem: "" })
+    publish_form(s, mut cmds)
+    ask_for_series(s, mut cmds)
+}
+
+priv fn edit_form(mut s: State, msg: Msg, ev: web.Event, mut cmds: web.Cmds<Msg>) {
+    let .Some(open) = std.mem.replace(mut s.form, .None) else { return }
+    let f = open
+    match msg {
+        .FormFound(found) => f.found = found,
+        .FormSpecies => f.species = soppsted.find_species(s.country.species, ev.value) ?? f.species,
+        .FormDate => f.date = typed_date(ev.value) ?? f.date,
+        .FormAmount(a) => f.amount = a,
+        .FormName => f.name = ev.value.clone(),
+        .FormNote => f.note = ev.value.clone(),
+        .Point => {
+            f.pointing = true
+            f.problem = ""
+        }
+        .StopPointing => f.pointing = false,
+        .Locate => {
+            f.locating = true
+            f.problem = ""
+            // The map script finds the position, and answers as if the visitor had clicked there.
+            cmds.set_doc_attr("data-sopp-locate", "1")
+        }
+        _ => {}
+    }
+    s.form = .Some(f)
+    publish_form(s, mut cmds)
+    if msg == .FormDate { ask_for_series(s, mut cmds) }
+}
+
+priv fn save_form(mut s: State, mut cmds: web.Cmds<Msg>) {
+    let .Some(open) = std.mem.replace(mut s.form, .None) else { return }
+    let f = open
+    let .Some(p) = s.pick else {
+        f.problem = "Velg hvor du var, så kan turen lagres."
+        s.form = .Some(f)
+        return
+    }
+    s.book.visits.push(soppsted.diary.Visit {
+        id: s.book.next_id(), date: f.date, species: s.species_at(f.species).slug
+        amount: if f.found { .Some(f.amount) } else { .None }
+        at: p.at, opinion: s.opinion(p, f.species, f.date)
+        name: soppsted.diary.clean_name(f.name), note: soppsted.diary.clean_note(f.note)
+    })
+    s.removed = .None
+    close_pick(mut s, mut cmds)
+    s.page = .Diary
+    s.sheet = .Peek
+    publish_form(s, mut cmds)
+    save_diary(mut s, mut cmds)
+}
+
+priv fn take_pick(mut s: State, move p: Pick, mut cmds: web.Cmds<Msg>) {
+    // The map answers again for an open point when another species has loaded.
+    let same = match s.pick { .Some(old) => point_attr(old.at) == point_attr(p.at), .None => false }
+    let at = p.at
+    s.pick = .Some(p)
+    cmds.set_doc_attr("data-sopp-pick", point_attr(at))
+    match std.mem.replace(mut s.form, .None) {
+        .Some(open) => {
+            let f = open
+            f.pointing = false
+            f.locating = false
+            f.problem = ""
+            s.form = .Some(f)
+            publish_form(s, mut cmds)
+        }
+        .None => {
+            if !same || s.sheet is .Compact { s.sheet = .Peek }
+            s.page = .Spot
+        }
+    }
+    if !same { move_to(mut s, at, "", mut cmds) }
+}
+
+/// What a date field holds. Half-typed years are left alone.
+priv fn typed_date(raw: str) -> Option<std.time.Date> {
+    let .Some(d) = (try std.time.parse_date(raw)).ok() else { return .None }
+    if d.year.to_i64() < 1900 { .None } else { .Some(d) }
+}
+
+/// Replies from the browser: the diary stored on this device.
+pub fn on_host(mut s: State, kind: u8, req_id: u32, data: str, mut cmds: web.Cmds<Msg>) {
+    if kind != web.HOST_STORAGE { return }
+    if req_id == LOAD_DIARY {
+        load_diary(mut s, data)
+        publish_spots(s, mut cmds)
+    }
+    if req_id == CHECK_DIARY { s.diary_unsaved = data != soppsted.diary.encode_book(s.book) }
+}
+
+/// The embedded species list can be older than the manifest, so follow the slug, not the index.
+priv fn take_country(mut s: State, move next: soppsted.national.Country, mut cmds: web.Cmds<Msg>) {
+    if next.cells.len() == 0 {
+        s.load = .Failed
+        return
+    }
+    let same_list = next.species.len() == s.country.species.len()
+    for i in 0..next.species.len() {
+        if same_list && next.species[i].slug != s.country.species[i].slug { same_list = false }
+    }
+    let index = soppsted.find_species(next.species, s.chosen().slug) ?? 0
+    let same_days = next.run_dates(s.moment.run).len() == s.country.run_dates(s.moment.run).len()
+    if !same_list || !same_days || !s.has_seed || next.generated_at != s.country.generated_at {
+        // What is here follows the old lists. The embedded cell may stay until its successor arrives.
+        let keep = s.has_seed && same_list && same_days
+        if !keep { s.series = [] }
+        s.has_seed = keep
+    }
+    // The forecast starts on another day in every manifest, so follow the date.
+    let shown = s.date()
+    s.country = move next
+    s.species = index
+    s.load = .Ready
+    if shown is .Some(d) { s.moment = s.country.closest_date(d) ?? s.moment }
+    // The habitat values in an open point follow the old order.
+    if !same_list {
+        s.form = .None
+        publish_form(s, mut cmds)
+        if s.pick.is_some() { close_pick(mut s, mut cmds) }
+    }
+    let (at, name) = (s.place.at, s.place.name.clone())
+    move_to(mut s, at, name, mut cmds)
+    publish_view(s, mut cmds)
+    // The names in the diary may have been waiting for this.
+    publish_spots(s, mut cmds)
+}
+
+/// Cells kept, 13 KB each. The oldest go first.
+const KEPT_SERIES: u64 = 60
+
+priv fn take_series(mut s: State, text: str) {
+    let .Some(list) = move soppsted.national.decode_cuts(text, s.country) else {
+        s.load = .Failed
+        return
+    }
+    if s.has_seed && list.len() > 0 && list[0].run == s.series[0].run {
+        s.series = s.series.slice(1, s.series.len())
+        s.has_seed = false
+    }
+    for next in move list {
+        s.series.retain({ old => old.cell != next.cell || old.run != next.run })
+        s.series.push(move next)
+    }
+    if s.series.len() > KEPT_SERIES && !s.has_seed { s.series = s.series.slice(s.series.len() - KEPT_SERIES, s.series.len()) }
+    s.load = .Ready
+}
+
+priv fn load_diary(mut s: State, text: str) {
+    if text.is_empty() {
+        s.book = soppsted.diary.Book.empty()
+        s.diary_writable = true
+        return
+    }
+    match move soppsted.diary.decode_book(text) {
+        .Some(book) => {
+            s.book = book
+            s.diary_writable = true
+        }
+        // Never overwrite something we cannot read. New trips stay in memory only.
+        .None => {
+            s.diary_damaged = true
+            s.diary_writable = false
+        }
+    }
+}
+
+priv fn unknown_pick(at: soppsted.geo.LatLon) -> Pick {
+    Pick {
+        at, ground: .Unknown, class: .MesicSlope, trees: .Missing,
+        water_depth_cm: 0.0, lime: 0.0, elevation_m: 0.0, recent_clearcut: false,
+        trail_m: 0, naturskog_pct: 0.0, habitat: [],
+    }
+}
+
+/// How good the point is for species `sp`, 0..100, if the map knows.
+pub fn Pick.habitat_of(p: Pick, sp: u64) -> Option<f64> {
+    if sp >= p.habitat.len() || p.habitat[sp] < 0.0 { return .None }
+    .Some(p.habitat[sp])
+}
+
+/// The species the point suits best, by position, best first. Only those the map has loaded.
+pub fn Pick.best(p: Pick, count: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    while out.len() < count {
+        let top: Option<u64> = .None
+        for i in 0..p.habitat.len() {
+            if p.habitat[i] < 0.0 || out.contains(i) { continue }
+            let better = match top { .Some(k) => p.habitat[i] > p.habitat[k], .None => true }
+            if better { top = .Some(i) }
+        }
+        let .Some(i) = top else { return out }
+        out.push(i)
+    }
+    out
+}
+
+/// `lat,lon,zoom,name` from the map script. The name may be empty, or hold commas.
+pub fn parse_place(raw: str) -> Option<Place> {
+    let f = raw.split(",")
+    if f.len() < 4 { return .None }
+    let .Some(n) = numbers("${f[0]},${f[1]},${f[2]}") else { return .None }
+    let name = std.text.join(f.slice(3, f.len()), ",")
+    .Some(Place { at: soppsted.geo.LatLon { lat: n[0], lon: n[1] }, cell: .None, name, zoom: n[2] })
+}
+
+/// Comma-separated numbers, or `None` if one of them is not a number.
+priv fn numbers(raw: str) -> Option<Vec<f64>> {
+    let out: Vec<f64> = []
+    for part in raw.split(",") {
+        let x = std.num.parse_f64(part) ?? std.f64.NAN
+        if !std.f64.is_finite(x) { return .None }
+        out.push(x)
+    }
+    .Some(out)
+}
+
+/// `lat,lon,daa,habitat,trail_m` per patch, joined by `|`. Empty text is an empty list.
+pub fn parse_hotspots(raw: str) -> Option<Vec<Hotspot>> {
+    let out: Vec<Hotspot> = []
+    if raw.is_empty() { return .Some(out) }
+    for line in raw.split("|") {
+        let .Some(f) = numbers(line) else { return .None }
+        if f.len() != 5 || f[2] < 0.0 || f[3] < 0.0 || f[4] < 0.0 { return .None }
+        out.push(Hotspot {
+            at: soppsted.geo.LatLon { lat: f[0], lon: f[1] },
+            daa: f[2].to_u64(), habitat_pct: f[3].to_u64(), trail_m: f[4].to_u64(),
+        })
+    }
+    .Some(out)
+}
+
+/// Fields before the habitat values in a pick message.
+const PICK_FACTS: u64 = 10
+/// Fields after them.
+const PICK_TREES: u64 = 4
+
+/// `lat,lon,flag,class,depth_cm,lime,elevation_m,trail_m,solar,naturskog,h0..h{N-1},pine,deciduous,spruce,mapped`
+/// from the map script, one `h` per species and -1 for those it has not loaded. `mapped` is 1 where SR16
+/// has a species and 0 where it has none. The four are -1 when they did not load, and may be left out.
+/// Flag: 0 not forest, 1 forest, 2 forest cut in the last ten years, and -1 when it could not be looked
+/// up. A trip can be saved without a network as well.
+pub fn parse_pick(raw: str, species: u64) -> Option<Pick> {
+    let .Some(f) = numbers(raw) else { return .None }
+    if f.len() < 3 { return .None }
+    let p = unknown_pick(soppsted.geo.LatLon { lat: f[0], lon: f[1] })
+    if f[2] < 0.0 { return .Some(p) }
+    if f[2] == 0.0 {
+        p.ground = .NotForest
+        return .Some(p)
+    }
+    let trees_at = PICK_FACTS + species
+    let has_trees = f.len() == trees_at + PICK_TREES
+    if !(has_trees || f.len() == trees_at) || f[3] < 0.0 || f[7] < 0.0 { return .None }
+    p.ground = .Forest
+    p.recent_clearcut = f[2] == 2.0
+    p.class = soppsted.MoistureClass.from_index(f[3].to_u64())
+    if has_trees && f[trees_at + 3] == 1.0 {
+        p.trees = .Mix { pine: f[trees_at], deciduous: f[trees_at + 1], spruce: f[trees_at + 2] }
+    } else if has_trees && f[trees_at + 3] == 0.0 {
+        p.trees = .Unmapped
+    }
+    p.water_depth_cm = f[4]
+    p.lime = f[5]
+    p.elevation_m = f[6]
+    p.trail_m = f[7].to_u64()
+    p.naturskog_pct = f[9]
+    for i in 0..species { p.habitat.push(std.f64.clamp(f[PICK_FACTS + i], -1.0, 100.0)) }
+    .Some(p)
+}

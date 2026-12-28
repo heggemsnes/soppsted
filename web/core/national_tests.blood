@@ -1,0 +1,256 @@
+/// The exported national files read back with Python's own numbers, and every way they can be wrong
+/// is refused. `scripts/sync-data.sh` puts them in place.
+namespace soppsted.national
+
+const MANIFEST: str = "public/data/norway_manifest.json"
+const TIMING: str = "content/timing_2026.bin"
+
+priv fn exported() -> Country needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Invalid } {
+    parse_complete(std.sys.Fs.read_text(MANIFEST)?)?
+}
+
+priv fn season_2026() -> Grid needs { std.sys.Fs } fails { std.sys.IoError, Invalid } { parse_grid(std.sys.Fs.read(TIMING)?)? }
+
+priv fn close(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1e-9 }
+
+test "the exported manifest covers Norway from Lindesnes to Nordkapp" {
+    provide { std.sys.SystemFs } {
+        let c = exported()?
+        assert c.species.len() == 16 && c.species[0].slug == "kantarell" && c.species[9].slug == "rodskrubb"
+        assert c.species_name("rodskrubb") == "Rødskrubb" && c.species_name("fluesopp") == "fluesopp"
+        assert c.cells.len() == 626
+        let (south, north) = (90.0f64, 0.0f64)
+        for lat in c.cells.lat {
+            south = std.f64.min(south, lat)
+            north = std.f64.max(north, lat)
+        }
+        assert south < 58.3 && north > 70.5
+
+        let .Some(t) = c.tiles else { assert false; return }
+        assert t.min_zoom == 5 && t.max_zoom == 11 && t.habitat.len() == 4 && t.trails == "trails.pmtiles"
+        assert t.bounds.west == 4.5 && t.bounds.north == 71.25
+
+        assert c.bookmarks.len() == 12 && c.bookmarks[0].name == "Hele Norge" && c.bookmarks[7].name == "Lillehammer"
+        // Names are UTF-8 all the way through.
+        assert c.bookmarks[2].name == "Søndeled" && c.bookmarks[6].name == "Ålesund" && c.bookmarks[10].name == "Tromsø"
+        assert c.bookmarks[10].at.lat == 69.65 && c.bookmarks[10].at.lon == 18.95
+
+        assert c.dates(.Autumn2024).len() == 35 && c.dates(.Autumn2025).len() == 35 && c.dates(.Live).len() == 10
+        assert std.time.format_date(c.dates(.Autumn2024)[18]) == "2024-09-11"
+    }
+}
+
+test "the grid gives Python's numbers, and tells the south from the north" {
+    provide { std.sys.SystemFs } {
+        let c = exported()?
+        let g = season_2026()?
+        assert g.fits_run(c, .Year(2026)) && !g.fits_run(c, .Timeline(.Live))
+        let (sondeled, alta) = (nearest_cell(c.cells, 58.761, 9.075), nearest_cell(c.cells, 69.93, 23.25))
+        assert sondeled == 175 && alta == 571
+        assert nearest_cell(c.cells, 60.38, 5.4) == 3 && nearest_cell(c.cells, 69.65, 18.95) == 535
+
+        // Kantarell on fresh forest floor, every tenth day from 31 July.
+        let south = [0.2f64, 0.3, 0.5, 0.725, 1.15, 1.525, 1.25, 1.325, 0.725, 0.9, 0.45, 0.0]
+        let north = [0.5f64, 0.825, 1.65, 1.05, 1.35, 0.975, 0.625, 0.675, 0.05, 0.275, 0.15, 0.0]
+        for i in 0..12u64 {
+            assert close(g.multiplier(sondeled, 0, .MesicSlope, 60 + i * 10), south[i])
+            assert close(g.multiplier(alta, 0, .MesicSlope, 60 + i * 10), north[i])
+        }
+
+        assert g.weather(sondeled, 110) == .Some(Weather { rr_14d: 33.7, humus_14d: 91.0, root_28d: 53.0, tm_14d: 12.0, frost_14d: 0.0, snow_swe: 0.0 })
+        // The last of November: frost is a negative number, and there is snow on the ground.
+        assert g.weather(alta, 182) == .Some(Weather { rr_14d: 4.7, humus_14d: 100.0, root_28d: 71.0, tm_14d: -3.9, frost_14d: 13.0, snow_swe: 10.0 })
+        assert g.weather(626, 0) is .None && g.weather(0, 183) is .None
+        assert g.multiplier(626, 0, .WetSeep, 0) == 0.0 && g.multiplier(0, 16, .WetSeep, 0) == 0.0 && g.multiplier(0, 0, .WetSeep, 183) == 0.0
+    }
+}
+
+test "one cell cut out of a grid says the same as the grid, also after a trip as text" {
+    provide { std.sys.SystemFs } {
+        let c = exported()?
+        let g = season_2026()?
+        let .Some(s) = g.cut(.Year(2026), 535) else { assert false; return }
+        let .Some(back) = decode_cuts("${s.encode()};3=${std.enc.hex_str(s.bytes)}", c) else { assert false; return }
+        assert back.len() == 2 && back[0].cell == 535 && back[1].cell == 3 && back[0].run == .Year(2026)
+        for d in 0..g.days {
+            assert back[0].weather(d) == g.weather(535, d)
+            for sp in 0..g.species {
+                for class in 0..soppsted.CLASS_COUNT {
+                    let m = soppsted.MoistureClass.from_index(class)
+                    assert back[0].at(sp, m, d) == g.multiplier(535, sp, m, d) && s.at(sp, m, d) == back[0].at(sp, m, d)
+                }
+            }
+        }
+        assert back[0].weather(183) is .None && back[0].at(0, .DryRidge, 183) == 0.0 && back[0].at(16, .DryRidge, 0) == 0.0
+        assert g.cut(.Year(2026), 626) is .None
+
+        for bad in ["", "2026", "1999|1=00", "2026|1", "2026|x=00", "2026|1=00", "2026|1=zz", "${s.encode()};4"] {
+            assert decode_cuts(bad, c) is .None
+        }
+        assert decode_cuts(s.encode().replace("2026|", "live_9d|"), c) is .None
+        assert decode_cuts("2026|", c) is .Some(_)
+    }
+}
+
+test "every season from 2022 is there day by day, and 2026 is the one the model never saw" {
+    provide { std.sys.SystemFs } {
+        let c = exported()?
+        assert [d.year for d in c.daily_seasons] == [2022u64, 2023, 2024, 2025, 2026]
+        for d in c.daily_seasons {
+            assert d.dates.len() == 183 && std.time.format_date(d.dates[0]) == "${d.year}-06-01" && std.time.format_date(d.dates[182]) == "${d.year}-11-30"
+            assert d.trained_on_year == (d.year != 2026)
+        }
+    }
+}
+
+priv fn date(text: str) -> std.time.Date fails { std.Malformed } { std.time.parse_date(text)? }
+
+const ONE_SPECIES: str = "[{\"slug\":\"kantarell\",\"name\":\"Kantarell\",\"scientific\":\"Cantharellus cibarius\",\"detectability\":0.8,\"season_start_doy\":165,\"season_end_doy\":315}]"
+
+/// Two short seasons and a forecast in the winter after them.
+priv fn small_calendar() -> Country fails { std.json.Bad, Invalid } {
+    parse("{\"species\":$ONE_SPECIES,\"timelines\":{\"live_9d\":{\"dates\":[\"2025-12-28\",\"2025-12-29\"]}},\"daily_seasons\":{\"2024\":{\"file\":\"a.bin\",\"dates\":[\"2024-06-01\",\"2024-06-02\"],\"trained_on_year\":true},\"2025\":{\"file\":\"b.bin\",\"dates\":[\"2025-06-01\"],\"trained_on_year\":false}}}")?
+}
+
+test "a date finds its day, and winter leads to the closest one" {
+    let c = small_calendar()?
+    let live = Run.Timeline(.Live)
+    assert c.find_date(date("2024-06-02")?) == .Some(Moment { run: .Year(2024), day: 1 })
+    assert c.find_date(date("2025-12-29")?) == .Some(Moment { run: live, day: 1 })
+    assert c.find_date(date("2024-12-24")?) is .None
+    assert c.closest_date(date("2024-08-01")?) == .Some(Moment { run: .Year(2024), day: 1 })
+    assert c.closest_date(date("2025-12-01")?) == .Some(Moment { run: live, day: 0 })
+    assert c.closest_date(date("1999-01-01")?) == .Some(Moment { run: .Year(2024), day: 0 })
+    // One day at a time, straight past the winter, and not off the ends.
+    assert c.step_date(date("2024-06-01")?, true) == .Some(Moment { run: .Year(2024), day: 1 })
+    assert c.step_date(date("2024-06-02")?, true) == .Some(Moment { run: .Year(2025), day: 0 })
+    assert c.step_date(date("2025-12-28")?, false) == .Some(Moment { run: .Year(2025), day: 0 })
+    assert c.step_date(date("2025-12-29")?, true) is .None && c.step_date(date("2024-06-01")?, false) is .None
+    assert Country.empty().closest_date(date("2024-06-01")?) is .None
+}
+
+test "daily seasons that are broken are refused" {
+    let season = "{\"file\":\"a.bin\",\"dates\":[\"2024-06-01\",\"2024-06-02\"],\"trained_on_year\":true}"
+    assert parse("{\"species\":$ONE_SPECIES,\"daily_seasons\":{\"2024\":$season}}")?.daily_seasons.len() == 1
+    for bad in [
+        "\"2023\":$season", "\"24\":$season", "\"2024\":${season.replace("06-02", "06-03")}", "\"2024\":${season.replace(",\"trained_on_year\":true", "")}",
+        "\"2024\":$season,\"2024\":$season", "\"2024\":{\"dates\":[],\"trained_on_year\":true}",
+    ] {
+        assert (try parse("{\"species\":$ONE_SPECIES,\"daily_seasons\":{$bad}}")).ok().is_none()
+    }
+    for run in [Run.Year(2022), .Timeline(.Live), .Timeline(.Autumn2025)] { assert Run.from_key(run.key()) == .Some(run) }
+    assert Run.from_key("20226") is .None && Run.from_key("0022") is .None && Run.from_key("") is .None
+}
+
+/// Eight cells on a line eastwards, 0.2° apart, and one far north.
+priv fn row_of_cells() -> Cells {
+    let c = Cells { lat: [], lon: [], alt: [] }
+    for i in 0..9u64 {
+        c.lat.push(if i == 8 { 70.0 } else { 60.0 })
+        c.lon.push(10.0 + i.to_f64() * 0.2)
+        c.alt.push(0.0)
+    }
+    c
+}
+
+test "degrees of longitude count for less than degrees of latitude" {
+    let c = Cells { lat: [70.0, 70.5], lon: [21.0, 20.0], alt: [0.0, 0.0] }
+    // 38 km east against 56 km north.
+    assert nearest_cell(c, 70.0, 20.0) == 0
+    assert nearest_cell(Cells { lat: [], lon: [], alt: [] }, 70.0, 20.0) == 0
+}
+
+test "blending adds up to one, is exact at a cell, and has no edges" {
+    let c = row_of_cells()
+    let at_cell = blend(c, 60.0, 10.4)
+    assert at_cell.len() == 1 && at_cell[0].cell == 2 && at_cell[0].weight == 1.0
+    assert blend(Cells { lat: [], lon: [], alt: [] }, 60.0, 10.0).is_empty()
+
+    // The cell's own number is the value, so what is blended is a ramp eastwards.
+    let last = std.f64.NAN
+    for step in 0..1400u64 {
+        let shares = blend(c, 60.01, 10.0 + step.to_f64() * 0.001)
+        let (sum, value) = (0.0f64, 0.0f64)
+        for s in shares {
+            assert s.weight >= 0.0 && s.cell < 8
+            sum += s.weight
+            value += s.weight * s.cell.to_f64()
+        }
+        assert close(sum, 1.0)
+        // 1000 steps cross five cells, and no step may take more than a small part of one.
+        if step > 0 { assert std.f64.abs(value - last) < 0.03 }
+        last = value
+    }
+}
+
+test "a place is named when it is close, and an overview is not a place" {
+    provide { std.sys.SystemFs } {
+        let c = exported()?
+        assert c.place_near(soppsted.geo.LatLon { lat: 60.3, lon: 5.6 }) == .Some("Bergen")
+        assert c.place_near(soppsted.geo.LatLon { lat: 69.6, lon: 19.2 }) == .Some("Tromsø")
+        // "Hele Norge" is centred at 65° N, 15° E.
+        assert c.place_near(soppsted.geo.LatLon { lat: 65.0, lon: 15.0 }) is .None
+    }
+}
+
+priv fn grid_bytes(cells: u32, species: u32, classes: u32, days: u32, extra: u64) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("SCTG")
+    for n in [1u32, cells, species, classes, days] { b.push_u32_le(n) }
+    for _ in 0..extra { b.push_byte(40) }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn why(bytes: [u8]) -> str {
+    try { let _ = parse_grid(bytes)?; "" } catch { Invalid { what } => what.clone() }
+}
+
+test "a damaged grid is refused" {
+    // Two cells, one species and three days: 24 multipliers and 48 bytes of weather.
+    let good = grid_bytes(2, 1, 4, 3, 72)
+    let g = parse_grid(good)?
+    assert g.multiplier(1, 0, .WetSeep, 2) == 1.0
+    assert why(grid_bytes(2, 1, 4, 3, 71)).contains("length") && why(grid_bytes(2, 1, 4, 3, 73)).contains("length")
+    assert why(grid_bytes(2, 1, 5, 3, 72)).contains("classes")
+    assert why(grid_bytes(4_000_000_000, 4_000_000_000, 4, 4_000_000_000, 0)).contains("size")
+    assert why([1u8, 2, 3]).contains("header")
+    let other = good.clone()
+    other[0] = 'X'
+    assert why(other).contains("not a timing grid")
+    let newer = good.clone()
+    newer[4] = 2
+    assert why(newer).contains("version")
+}
+
+priv fn refused(text: str) -> str {
+    try { let _ = parse_complete(text)?; "" } catch {
+        Invalid { what } => what.clone()
+        std.json.Bad { .. } => "bad json"
+    }
+}
+
+priv fn trees_in(text: str) -> str {
+    let c = parse(text) ?? Country.empty()
+    match c.tiles { .Some(t) => t.trees.clone(), .None => "no tiles" }
+}
+
+test "a manifest that does not hang together is refused" {
+    provide { std.sys.SystemFs } {
+        let text = std.sys.Fs.read_text(MANIFEST)?
+        assert refused(text).is_empty()
+        assert refused("[]") == "bad json"
+        assert refused(text.replace("\"id\":[0,1,2,", "\"id\":[0,2,1,")).contains("weather cell 1 has id 2")
+        assert refused(text.replace("\"id\":[0,1,2,", "\"id\":[0,1,")).contains("different lengths")
+        assert refused(text.replace("\"hab_group3.pmtiles\"", "\"hab_group3.pmtiles\",\"hab_group4.pmtiles\"")).contains("5 habitat archives")
+        // The trees came later than the rest, and an older manifest is still good.
+        assert trees_in(text) == "site_trees_sr16.pmtiles"
+        let older = text.replace("\"trees\":\"site_trees_sr16.pmtiles\",", "")
+        assert older != text && refused(older).is_empty() && trees_in(older) == ""
+        assert refused(text.replace("\"2024-07-05\"", "\"2024-07-35\"")).contains("2024-07-35")
+        assert refused(text.replace("\"live_9d\"", "\"live_3d\"")) == "live_9d missing"
+        assert refused(text.replace("\"slug\":\"steinsopp\"", "\"slug\":\"kantarell\"")).contains("listed twice")
+        // The website's seed leaves most of it out.
+        let small = parse("{\"species\":[{\"slug\":\"a\",\"name\":\"A\",\"scientific\":\"\",\"detectability\":0.7,\"season_start_doy\":1,\"season_end_doy\":300}]}")?
+        assert small.cells.len() == 0 && small.tiles is .None && small.timelines.is_empty() && small.dates(.Live).is_empty()
+    }
+}

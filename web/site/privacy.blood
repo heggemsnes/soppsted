@@ -1,0 +1,82 @@
+/// /personvern and the 404 page. Static HTML.
+namespace sopp_site
+
+pub fn privacy_page(links: Links, cells: u64, canonical: str) -> web.Document {
+    let v = web.View.new<web.NoMsg>()
+    draw_header("/personvern/", mut v)
+    v.main_el { v =>
+        v.id("innhold")
+        v.class("prose")
+        v.h1 { v => v.text("Soppstedene dine er dine") }
+        v.p { v =>
+            v.class("lead")
+            v.text("Bygget kun på åpne kart- og satellittdata — ingen hemmelige soppsteder deles noensinne; dagboken lagres kun lokalt på enheten din.")
+        }
+        para("Soppsted har ingen innlogging, ingen informasjonskapsler og ingen statistikk.", mut v)
+
+        heading("Dagboken", mut v)
+        para("Steder, funn, bomturer og notater lagres lokalt i denne nettleseren, i det som heter localStorage. Vi har ingen server som kan ta imot dem.", mut v)
+        para("Det betyr også at dagboken ikke følger med til en annen enhet, og at den forsvinner hvis du sletter nettstedsdata. Andre som bruker samme nettleserprofil, kan lese den.", mut v)
+        para("Når du klikker i kartet, slår nettleseren opp stedet i skogdata den har lastet ned. Koordinatene sendes ikke noe sted. Mangler dataene, henter nettleseren hele kartflisen rundt stedet. Den er seks til ti kilometer bred.", mut v)
+
+        heading("Vær for hele landet på én gang", mut v)
+        para("Forholdene er regnet ut på forhånd for ${soppsted.text.number(cells.to_f64(), 0)} værpunkter. Nettleseren henter ett år om gangen, med alle punktene i samme fil, og finner det nærmeste selv. Ingen værtjeneste får vite hvilket sted du ser på.", mut v)
+
+        heading("Posisjonen din", mut v)
+        para("«Min posisjon» virker bare når du trykker på knappen og gir nettleseren lov. Posisjonen brukes til å flytte kartet, eller til å fylle inn stedet når du registrerer en tur. Den blir bare lagret hvis du lagrer turen, og da i dagboken på enheten din. Karttjenestene ser hvilket utsnitt som lastes etterpå. Nettleseren kan bruke sin egen posisjonstjeneste for å finne ut hvor du er.", mut v)
+
+        heading("Søk etter steder", mut v)
+        para("Stedssøket går til Kartverket (ws.geonorge.no). De får teksten du skriver, og IP-adressen din, men bare når du skriver i søkefeltet. Stedene på hurtiglisten ligger på nettsiden.", mut v)
+
+        heading("Hvem ser at du er her?", mut v)
+        para("Skogdata, vær, veier og stier for hele Norge hentes fra vår egen datatjener, data.soppsted.com. Den ligger hos Cloudflare, som ser IP-adressen din og hvilke deler av landet nettleseren laster. Datatjeneren setter ingen informasjonskapsler og får ikke vite hva du klikker på, søker etter eller logger.", mut v)
+        para("Kartbildene hentes direkte fra Kartverket. De ser IP-adressen din og hvilke kartutsnitt du laster, men ikke hva du klikker på eller logger.", mut v)
+        para("Velger du Kart, hentes kartdata fra OpenFreeMap, en gratis karttjeneste med servere hos Cloudflare. De ser IP-adressen din og kartutsnittet. OpenFreeMap kontaktes bare når Kart er valgt.", mut v)
+        para("Velger du Satellitt, Skarp eller Hybrid, hentes flyfoto og stedsnavn fra Esri. Slår du på 3D, hentes høydedata fra Amazon Web Services. Begge er amerikanske selskaper. De ser IP-adressen din og kartutsnittet, akkurat som Kartverket, men bare når du bruker disse visningene.", mut v)
+        para("Norge i bilder kontaktes bare hvis du selv limer inn en nøkkel og velger det kartet. Nøkkelen ligger i localStorage til du sletter den, og sendes bare til Norge i bilder sammen med hvert kartutsnitt. Siden den er knyttet til deg, kan de se hvem som ber om bildene.", mut v)
+        para("Serveren som leverer nettstedet, ser vanlig teknisk trafikk: IP-adressen din og hvilke filer nettleseren henter. Skrifttype og kartprogram ligger på samme nettsted, så nettleseren kontakter ingen andre enn dem som er nevnt her.", mut v)
+
+        heading("Sopp du vil spise", mut v)
+        para("Soppsted sier hvor det kan være verdt å lete. Kartet sier ingenting om hvilken sopp du har funnet. Flere giftige arter vokser på de samme stedene som matsoppene.", mut v)
+        v.p { v =>
+            v.text("Norges sopp- og nyttevekstforbund har soppkontrollører som svarer gratis i ")
+            v.a("https://digitalsoppkontroll.no/") { v => v.text("Digital soppkontroll") }
+            v.text(" i sesongen. Du finner også fysiske kontroller på ")
+            v.a("https://soppkontroll.no/") { v => v.text("soppkontroll.no") }
+            v.text(".")
+        }
+        v.p { v =>
+            v.class("alarm")
+            v.strong { v => v.text("Mistenker du forgiftning? ") }
+            v.text("Ring Giftinformasjonen på ")
+            v.a("tel:+4722591300") { v => v.text("22 59 13 00") }
+            v.text(", døgnet rundt. Ring 113 hvis det er akutt.")
+        }
+    }
+    draw_footer(mut v)
+    let h = page_head(
+        "Personvern og sikkerhet – Soppsted",
+        "Dagboken ligger bare i nettleseren din. Les hva kart- og søketjenestene kan se, og hvor du får soppen kontrollert.",
+        canonical,
+        links,
+    )
+    finish(move h, v, "")
+}
+
+pub fn not_found_page(links: Links) -> web.Document {
+    let v = web.View.new<web.NoMsg>()
+    draw_header("", mut v)
+    v.main_el { v =>
+        v.id("innhold")
+        v.class("prose")
+        v.h1 { v => v.text("Bomtur") }
+        v.p { v => v.class("lead"); v.text("Denne siden finnes ikke.") }
+        v.p { v => v.a("/") { v => v.text("Gå til kartet") } }
+    }
+    draw_footer(mut v)
+    let h = page_head("Fant ikke siden – Soppsted", "Siden finnes ikke.", "", links)
+    h.robots = "noindex"
+    let d = finish(move h, v, "")
+    d.in_sitemap = false
+    d
+}

@@ -1,0 +1,54 @@
+/// EUREF89 / UTM zone 33N (EPSG:25833) on the GRS80 ellipsoid, by the Krüger series to n^4
+/// (sub-millimetre inside Norway).
+namespace soppsted.geo
+
+const PI: f64 = 3.141592653589793
+const N: f64 = 0.0016792203946287448
+const K0_A: f64 = 6364902.1661127405
+const CENTRAL_MERIDIAN: f64 = 15.0
+const FALSE_EASTING: f64 = 500000.0
+
+@derive(Copy)
+pub struct LatLon { pub lat: f64, pub lon: f64 }
+
+@derive(Copy)
+pub struct Utm { pub x: f64, pub y: f64 }
+
+priv fn alpha() -> [f64; 4] {
+    let n2 = N * N
+    let n3 = n2 * N
+    let n4 = n3 * N
+    [
+        N / 2.0 - 2.0 * n2 / 3.0 + 5.0 * n3 / 16.0 + 41.0 * n4 / 180.0,
+        13.0 * n2 / 48.0 - 3.0 * n3 / 5.0 + 557.0 * n4 / 1440.0,
+        61.0 * n3 / 240.0 - 103.0 * n4 / 140.0,
+        49561.0 * n4 / 161280.0,
+    ]
+}
+
+priv fn atanh(x: f64) -> f64 { 0.5 * std.f64.ln((1.0 + x) / (1.0 - x)) }
+
+/// `sum c[j] * sin(2jx) * cosh(2jy)` and `sum c[j] * cos(2jx) * sinh(2jy)`.
+priv fn series(c: [f64; 4], x: f64, y: f64) -> (f64, f64) {
+    let along = 0.0
+    let across = 0.0
+    for j in 0..4u64 {
+        let k = 2.0 * (j + 1).to_f64()
+        along += c[j] * std.f64.sin(k * x) * std.f64.cosh(k * y)
+        across += c[j] * std.f64.cos(k * x) * std.f64.sinh(k * y)
+    }
+    (along, across)
+}
+
+pub fn to_utm33(p: LatLon) -> Utm {
+    let sin_lat = std.f64.sin(p.lat * PI / 180.0)
+    let dlon = (p.lon - CENTRAL_MERIDIAN) * PI / 180.0
+    let e = 2.0 * std.f64.sqrt(N) / (1.0 + N)
+    let t = std.f64.sinh(atanh(sin_lat) - e * atanh(e * sin_lat))
+    let xi = std.f64.atan2(t, std.f64.cos(dlon))
+    let eta = atanh(std.f64.sin(dlon) / std.f64.sqrt(1.0 + t * t))
+    let (along, across) = series(alpha(), xi, eta)
+    Utm { x: FALSE_EASTING + K0_A * (eta + across), y: K0_A * (xi + along) }
+}
+
+pub fn distance_m(a: Utm, b: Utm) -> f64 { std.f64.hypot(a.x - b.x, a.y - b.y) }

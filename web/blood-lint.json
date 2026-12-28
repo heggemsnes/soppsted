@@ -1,0 +1,4 @@
+{
+  "affine": ["web.Binding", "web.Cell", "web.Secret"],
+  "allow": ["bool_param_flag", "manual_for_else"]
+}

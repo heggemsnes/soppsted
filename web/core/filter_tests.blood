@@ -1,0 +1,98 @@
+namespace soppsted.filter
+
+priv fn good_cell() -> Facts { Facts { habitat: 240, class: 1, broadleaf: 100, flag: 255, trail: 12 } }
+
+test "the default filter shows all forest and nothing else" {
+    let r = Rule.everything()
+    for h in 0..256u64 {
+        assert r.admits(Facts { habitat: h.to_u8(), class: (h % 7).to_u8(), broadleaf: 0, flag: 255, trail: 255 })
+        assert r.admits(Facts { habitat: h.to_u8(), flag: CLEARCUT, ..good_cell() })
+        assert !r.admits(Facts { habitat: h.to_u8(), flag: 0, ..good_cell() })
+    }
+    assert Filter {}.extras() == 0
+}
+
+test "tiers start at the value people read as that percentage" {
+    assert tier_floors(false, [1, 2, 3]) == [191, 230, 242]
+    for (tier, floor) in [(Tier.Good, 191u8), (Tier.Top10, 230), (Tier.Top5, 242)] {
+        let r = Filter { tier }.rule(national())
+        assert r.admits(Facts { habitat: floor, ..good_cell() })
+        assert !r.admits(Facts { habitat: floor - 1, ..good_cell() })
+    }
+}
+
+test "relative tiers follow the region, and one at the top of the scale still has a top" {
+    // Blomkålsopp in Søndeled.
+    let agder: [u8; 3] = [232, 252, 255]
+    assert tier_floors(true, agder) == [245, 252, 255]
+    let best = Filter { tier: .Top5, regional_relative: true }.rule(agder)
+    assert best.admits(Facts { habitat: 255, ..good_cell() })
+    assert !best.admits(Facts { habitat: 254, ..good_cell() })
+    // Furumatriske in Oslomarka: nationally hardly anything, regionally the best tenth.
+    let marka: [u8; 3] = [56, 166, 199]
+    let c = Facts { habitat: 170, ..good_cell() }
+    assert !Filter { tier: .Top10 }.rule(marka).admits(c)
+    assert Filter { tier: .Top10, regional_relative: true }.rule(marka).admits(c)
+}
+
+test "each choice removes what it names" {
+    let c = good_cell()
+    let n = national()
+    assert !Filter { hide_clearcut: true }.rule(n).admits(Facts { flag: CLEARCUT, ..c })
+    assert Filter { hide_clearcut: true }.rule(n).admits(c)
+    // The byte counts tens of metres: 29 is 290 m, 30 is 300 m.
+    let near = Filter { max_trail_m: 300 }.rule(n)
+    assert near.admits(Facts { trail: 29, ..c }) && !near.admits(Facts { trail: 30, ..c })
+    assert !Filter { max_trail_m: 90000 }.rule(n).admits(Facts { trail: 255, ..c })
+    let wet = Filter { moisture: .Some(.WetSeep) }.rule(n)
+    assert !wet.admits(c) && wet.admits(Facts { class: 3, ..c }) && wet.admits(Facts { class: 9, ..c })
+    // 115 of 255 is 45.1 %, and 114 is 44.7 %.
+    let sr16 = Facts { mapped: true, ..c }
+    let dark = Filter { forest: .Spruce }.rule(n)
+    assert dark.admits(Facts { spruce: 115, ..sr16 }) && !dark.admits(Facts { spruce: 114, pine: 141, ..sr16 })
+    let dry = Filter { forest: .Pine }.rule(n)
+    assert dry.admits(Facts { pine: 115, ..sr16 }) && !dry.admits(Facts { pine: 114, deciduous: 141, ..sr16 })
+    let light = Filter { forest: .Deciduous }.rule(n)
+    assert light.admits(Facts { deciduous: 115, ..sr16 }) && !light.admits(Facts { deciduous: 114, spruce: 141, ..sr16 })
+}
+
+test "edellauv takes both the classifier and SR16, where SR16 has been" {
+    let r = Filter { forest: .Broadleaf }.rule(national())
+    let oak = Facts { broadleaf: 64, mapped: true, deciduous: 51, spruce: 204, ..good_cell() }
+    assert r.admits(oak) && !r.admits(Facts { broadleaf: 63, ..oak })
+    // A spruce plantation that the classifier takes for oak.
+    assert !r.admits(Facts { broadleaf: 255, deciduous: 50, spruce: 205, ..oak })
+    let blank = Facts { mapped: false, deciduous: 0, spruce: 0, ..oak }
+    assert r.admits(blank) && !r.admits(Facts { broadleaf: 63, ..blank })
+}
+
+test "without SR16 the trees it tells apart show nothing, and the others are unmoved" {
+    let c = good_cell()
+    for f in ALL_FORESTS {
+        let needs_trees = f is .Spruce | .Pine | .Deciduous
+        assert Filter { forest: f }.rule(national()).admits(c) == !needs_trees
+        assert Filter { forest: f }.extras() == if f is .Any { 0 } else { 1 }
+    }
+    assert std.text.join([f.label() for f in ALL_FORESTS], " ") == "Alle Gran Furu Lauv Edellauv"
+}
+
+test "the map script gets the limits as numbers" {
+    assert Filter {}.encode(national()) == "0,15,0,0,0,256,191,230,242"
+    let f = Filter { tier: .Top10, regional_relative: true, hide_clearcut: true, max_trail_m: 600, moisture: .Some(.MoistHollow), forest: .Spruce }
+    assert f.encode([232, 252, 255]) == "252,4,0,115,1,60,245,252,255"
+    assert f.extras() == 5
+}
+
+test "a map without regions gets the national limits, the tier and whether to rank within the view" {
+    assert Filter { tier: .Top10 }.encode_for_view() == "230,15,0,0,0,256,191,230,242,2,0,0,0"
+    assert Filter { tier: .Good, regional_relative: true, max_trail_m: 300 }.encode_for_view() == "191,15,0,0,0,30,191,230,242,1,1,0,0"
+    assert Filter { forest: .Pine }.encode_for_view() == "0,15,0,0,0,256,191,230,242,0,0,115,0"
+    assert Filter { forest: .Deciduous }.encode_for_view() == "0,15,0,0,0,256,191,230,242,0,0,0,115"
+    assert Filter { forest: .Broadleaf }.encode_for_view() == "0,15,64,0,0,256,191,230,242,0,0,0,51"
+    // The habitat limit is always the floor of the tier.
+    for i in 0..ALL_TIERS.len() {
+        let floors = tier_floors(false, national())
+        assert ALL_TIERS[i].index() == i
+        assert Filter { tier: ALL_TIERS[i] }.rule(national()).min_habitat == if i == 0 { 0 } else { floors[i - 1] }
+    }
+}

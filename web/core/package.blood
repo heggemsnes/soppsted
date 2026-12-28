@@ -1,0 +1,8 @@
+/// All of Soppsted's domain logic: species, geography, filters, heat formula, and the formats of the national
+/// files and the diary. It has no dependencies and no host access, so it builds for wasm32 with no imports;
+/// files, time and randomness belong to the caller.
+Package {
+    name: "soppsted"
+    caps: []
+    test_caps: [.Fs]
+}

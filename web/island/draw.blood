@@ -1,0 +1,935 @@
+/// The rail: species and date on top, whatever the rest shows. Under them the overview, the report on
+/// one place, or the diary. At the bottom the way to the diary and to the form (`form.blood`).
+///
+/// On a phone the same parts are a sheet at the bottom of the screen, in the order styles.css gives
+/// them. `panel.js` lets it be dragged between the heights in `Sheet`.
+namespace sopp_island
+
+pub fn draw(s: State, mut v: web.View<Msg>) {
+    v.div { v =>
+        v.class("sopp")
+        // Only on a phone: the map above the full sheet, dimmed.
+        v.div { v => v.class(if s.sheet is .Full { "scrim is-on" } else { "scrim" }); v.aria_hidden(); v.on_click(.LowerSheet) }
+        v.div { v =>
+            v.class("sheet")
+            v.data("sheet", s.sheet.slug())
+            v.data("show", match s.page {
+                .Spot => "spot"
+                .Diary => "diary"
+                .Overview => match s.tab { .Season => "season", .Patches => "patches", .Filters => "filters" }
+            })
+            v.button { v =>
+                v.type_attr("button")
+                v.class("grip")
+                v.aria("expanded", yes(!(s.sheet is .Compact)))
+                v.aria("controls", "rail-body")
+                v.aria_label(if s.sheet is .Full { "Vis mindre" } else { "Vis mer" })
+                v.on_click(.ToggleSheet)
+                v.span { v => v.aria_hidden() }
+            }
+            draw_strip(s, mut v)
+            draw_dock(s, mut v)
+            if s.pick is .Some(p) && s.page is .Spot { draw_spot_head(s, p, mut v) }
+            v.div { v =>
+                v.key("body")
+                v.id("rail-body")
+                v.class("body")
+                match s.page {
+                    .Overview => draw_overview(s, mut v)
+                    .Spot => draw_spot(s, mut v)
+                    .Diary => draw_diary(s, mut v)
+                }
+            }
+            v.div { v =>
+                v.key("foot")
+                v.class("foot")
+                v.button { v =>
+                    v.type_attr("button")
+                    v.class("foot__diary")
+                    v.aria("pressed", yes(s.page is .Diary))
+                    v.on_click(.OpenDiary)
+                    v.text("Dagbok (${s.book.len()})")
+                }
+                v.button { v =>
+                    v.type_attr("button")
+                    v.class("go")
+                    v.aria("haspopup", "dialog")
+                    v.aria_label("Registrer sopp")
+                    v.on_click(.OpenForm)
+                    icon("0 0 16 16", "M8 1v14M1 8h14", "ico", mut v)
+                    v.span { v =>
+                        v.text("Registrer")
+                        v.span { v => v.class("go__more"); v.text(" sopp") }
+                    }
+                }
+            }
+        }
+        draw_species(s, mut v)
+        draw_form(s, mut v)
+        // The map script and panel.js write their answers here and fire `change`.
+        channel("sopp-country", .Country, mut v)
+        channel("sopp-sheet", .Sheet, mut v)
+        channel("sopp-series", .Series, mut v)
+        channel("sopp-place", .Moved, mut v)
+        channel("sopp-pick", .Picked, mut v)
+        channel("sopp-hotspots", .Hotspots, mut v)
+        channel("sopp-overlays", .Overlays, mut v)
+        channel("sopp-not-located", .NotLocated, mut v)
+        channel("sopp-diary", .DiaryChanged, mut v)
+    }
+}
+
+priv fn yes(on: bool) -> str { if on { "true" } else { "false" } }
+
+priv fn channel(id: str, msg: Msg, mut v: web.View<Msg>) {
+    v.input { v => v.key(id); v.type_attr("hidden"); v.id(id); v.on_change(msg) }
+}
+
+/// A drawing in strokes of the text's colour.
+priv fn icon(view_box: str, path: str, class: str, mut v: web.View<Msg>) {
+    v.svg(view_box) { v => v.class(class); v.aria_hidden(); v.svg_path(path) }
+}
+
+priv fn cross(mut v: web.View<Msg>) { icon("0 0 14 14", "M1 1l12 12M13 1L1 13", "ico cross", mut v) }
+
+priv fn chevron(mut v: web.View<Msg>) { icon("0 0 12 8", "M1 1l5 5 5-5", "ico chevron", mut v) }
+
+/// "1,80×"
+pub fn times(index: f64) -> str { "${soppsted.text.number(index, 2)}×" }
+
+/// One of several choices, where one is pressed.
+priv fn choice(on: bool, label: str, msg: Msg, mut v: web.View<Msg>) {
+    v.button { v =>
+        v.type_attr("button")
+        v.aria("pressed", yes(on))
+        v.on_click(msg)
+        v.text(label)
+    }
+}
+
+/// A row of choices under a small heading.
+priv fn choices(label: str, body: (mut web.View<Msg>) -> (), mut v: web.View<Msg>) {
+    v.div { v =>
+        v.class("field")
+        v.span { v => v.class("field__label"); v.text(label) }
+        v.div { v => v.class("seg"); v.role("group"); v.aria_label(label); body(mut v) }
+    }
+}
+
+priv fn switch(on: bool, label: str, msg: Msg, mut v: web.View<Msg>) {
+    v.button { v =>
+        v.type_attr("button")
+        v.class("switch")
+        v.role("switch")
+        v.aria("checked", yes(on))
+        v.on_click(msg)
+        v.text(label)
+        v.span { v => v.class("switch__track"); v.aria_hidden() }
+    }
+}
+
+// ── Species and date ─────────────────────────────────────────────────────────
+
+priv fn draw_strip(s: State, mut v: web.View<Msg>) {
+    v.section { v =>
+        v.class("strip")
+        v.aria_label("Art og dato")
+        v.div { v =>
+            v.class("strip__art")
+            v.span { v => v.id("art-label"); v.class("strip__label"); v.text("Art") }
+            v.button { v =>
+                v.id("art-button")
+                v.type_attr("button")
+                v.class("ctl art")
+                v.aria("expanded", yes(s.species_open))
+                v.aria("controls", "art-list")
+                v.aria("labelledby", "art-label art-button")
+                v.on_click(.ToggleSpecies)
+                v.span { v => v.class("art__name"); v.text(s.chosen().name) }
+                v.span { v => v.class("num"); v.text(match s.index_now(s.species) { .Some(x) => times(x), .None => "–" }) }
+                chevron(mut v)
+            }
+        }
+        v.div { v =>
+            v.class("strip__dato")
+            v.span { v => v.class("strip__label"); v.text("Dato") }
+            v.div { v =>
+                v.class("date")
+                step_button(s, false, "Én dag tilbake", "M7 1L2 7l5 6", mut v)
+                draw_date_field("dato", s.date(), .Date, s.country.cells.len() > 0, "Velg dato", mut v)
+                step_button(s, true, "Én dag fram", "M2 1l5 6-5 6", mut v)
+            }
+        }
+        v.div { v =>
+            v.class("presets")
+            v.role("group")
+            v.aria_label("Hurtigvalg for dato")
+            for year in [2026u64, 2025, 2024] { preset("Høst $year", .Year(year), .Autumn(year), s, mut v) }
+            preset("Nå +9 d", .Timeline(.Live), .Now, s, mut v)
+        }
+    }
+}
+
+/// The species to choose from. Under the button on a wide screen, and a sheet of its own on a phone.
+priv fn draw_species(s: State, mut v: web.View<Msg>) {
+    v.div { v => v.class("veil"); v.aria_hidden(); v.hidden(!s.species_open); v.on_click(.ToggleSpecies) }
+    v.div { v =>
+        v.id("art-list")
+        v.class("pop arts")
+        v.hidden(!s.species_open)
+        v.div { v =>
+            v.class("arts__head")
+            v.h2 { v => v.text("Velg soppart") }
+            v.button { v => v.type_attr("button"); v.class("modal__close"); v.aria_label("Lukk artslisten"); v.on_click(.ToggleSpecies); cross(mut v) }
+        }
+        v.p { v => v.class("arts__hint"); v.text("× normalt denne dagen") }
+        v.ul { v =>
+            v.aria("labelledby", "art-label")
+            for i in 0..s.country.species.len() {
+                v.li { v =>
+                    v.key(s.country.species[i].slug)
+                    v.button { v =>
+                        v.type_attr("button")
+                        v.data("art", s.country.species[i].slug)
+                        v.aria("pressed", yes(i == s.species))
+                        v.on_click(.Species(i))
+                        v.span { v => v.text(s.country.species[i].name) }
+                        v.span { v => v.class("num"); v.text(match s.index_now(i) { .Some(x) => times(x), .None => "–" }) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The way to everything in the sheet, always in sight on a phone. A wide screen has room for it all.
+priv fn draw_dock(s: State, mut v: web.View<Msg>) {
+    let up = !(s.sheet is .Compact)
+    let over = up && s.page is .Overview
+    let (patches, changed, trips) = (s.hotspots.len(), s.map_choices(), s.book.len())
+    v.nav { v =>
+        v.key("dock")
+        v.class("dock")
+        v.aria_label("Snarveier")
+        dock_button("season", over && s.tab is .Season, "Sesong", .OpenSeason, mut v)
+        dock_button("patches", over && s.tab is .Patches, if patches > 0 { "Beste ($patches)" } else { "Beste" }, .OpenHotspots, mut v)
+        dock_button("filters", over && s.tab is .Filters, if changed > 0 { "Filter · $changed" } else { "Filter" }, .OpenFilters, mut v)
+        dock_button("diary", up && s.page is .Diary, if trips > 0 { "Dagbok ($trips)" } else { "Dagbok" }, .OpenDiary, mut v)
+    }
+}
+
+priv fn dock_button(name: str, on: bool, label: str, msg: Msg, mut v: web.View<Msg>) {
+    v.button { v =>
+        v.type_attr("button")
+        // Something about the map is not as the page opened with it.
+        v.class(if label.contains("·") { "ctl is-changed" } else { "ctl" })
+        v.data("dock", name)
+        v.aria("pressed", yes(on))
+        v.on_click(msg)
+        v.text(label)
+    }
+}
+
+priv fn step_button(s: State, forward: bool, label: str, path: str, mut v: web.View<Msg>) {
+    let possible = match s.date() { .Some(d) => s.country.step_date(d, forward).is_some(), .None => false }
+    v.button { v =>
+        v.type_attr("button")
+        v.class("ctl date__step")
+        v.aria_label(label)
+        v.disabled(!possible)
+        v.on_click(.Step(forward))
+        icon("0 0 9 14", path, "ico", mut v)
+    }
+}
+
+/// The date in Norwegian, with the browser's own date field lying invisible on top. The field would
+/// otherwise follow the language of the browser.
+priv fn draw_date_field(id: str, date: Option<std.time.Date>, msg: Msg, ready: bool, label: str, mut v: web.View<Msg>) {
+    v.label { v =>
+        v.class("ctl date__field")
+        v.span { v => v.class("num date__long"); v.text(match date { .Some(d) => soppsted.text.medium_date(d), .None => "–" }) }
+        // Where there is no room for the year. The field itself says all of it to a screen reader.
+        v.span { v => v.class("num date__short"); v.aria_hidden(); v.text(match date { .Some(d) => soppsted.text.short_date(d), .None => "–" }) }
+        icon("0 0 15 16", "M1 3h13v12H1zM1 7h13M4.5 0v4M10.5 0v4", "ico", mut v)
+        v.input { v =>
+            v.id(id)
+            v.type_attr("date")
+            v.aria_label(label)
+            v.disabled(!ready)
+            v.value_prop(match date { .Some(d) => std.time.format_date(d), .None => "" })
+            v.on_change(msg)
+        }
+    }
+}
+
+priv fn preset(label: str, run: soppsted.national.Run, msg: Msg, s: State, mut v: web.View<Msg>) {
+    v.button { v =>
+        v.type_attr("button")
+        v.aria("pressed", yes(s.moment.run == run))
+        v.disabled(s.country.run_dates(run).is_empty())
+        v.on_click(msg)
+        v.text(label)
+    }
+}
+
+// ── Overview ─────────────────────────────────────────────────────────────────
+
+/// Words for the index, so the number never stands alone.
+pub fn verdict(index: f64) -> str {
+    if index < 0.05 { "Ingen frukting" }
+    else if index < 0.5 { "Lite sopp" }
+    else if index < 0.85 { "Under normalt" }
+    else if index < 1.25 { "Omtrent som normalt" }
+    else if index < 2.0 { "Gode forhold" }
+    else { "Svært gode forhold" }
+}
+
+/// "61,23° N, 9,10° Ø"
+priv fn coords_text(at: soppsted.geo.LatLon, decimals: u64) -> str { "${soppsted.text.number(at.lat, decimals)}° N, ${soppsted.text.number(at.lon, decimals)}° Ø" }
+
+/// What the visitor searched for, a well-known place close by, or else where on the map.
+pub fn State.place_text(s: State) -> str {
+    if !s.place.name.is_empty() { return s.place.name.clone() }
+    s.country.place_near(s.place.at) ?? coords_text(s.place.at, 2)
+}
+
+/// How far off, and how high up, the weather is from.
+priv fn cell_text(s: State, at: soppsted.geo.LatLon) -> str {
+    let .Some(i) = s.cell_at(at) else { return "" }
+    let km = soppsted.geo.distance_m(soppsted.geo.to_utm33(at), soppsted.geo.to_utm33(s.country.cells.position(i))) / 1000.0
+    let away = if km < 1.0 { "under 1 km unna" } else { "${soppsted.text.number(km, 0)} km unna" }
+    "$away, ${soppsted.text.number(s.country.cells.alt[i], 0)} moh."
+}
+
+/// Says so when the date asked for has no map.
+priv fn draw_missed(s: State, mut v: web.View<Msg>) {
+    let .Some(d) = s.missed_date else { return }
+    v.p { v => v.key("missed"); v.class("notice"); v.role("status"); v.text("Vi har ikke kart for ${soppsted.text.medium_date(d)}. Du ser nærmeste dag med kart.") }
+}
+
+priv fn draw_overview(s: State, mut v: web.View<Msg>) {
+    v.section { v =>
+        v.key("overview")
+        v.class("pane")
+        v.aria_label("Oversikt")
+        draw_missed(s, mut v)
+        draw_season(s, mut v)
+        v.div { v =>
+            v.key("rows")
+            v.class("rows")
+            draw_patches(s, mut v)
+            draw_filters(s, mut v)
+        }
+        v.p { v =>
+            v.key("safety")
+            v.class("fine")
+            v.text("Kartet sier hvor det er verdt å lete, ikke om soppen kan spises. Få funnene sjekket i ")
+            v.a("https://digitalsoppkontroll.no/") { v => v.text("Digital soppkontroll") }
+            v.text(".")
+        }
+        v.p { v =>
+            v.key("links")
+            v.class("fine links")
+            v.a("/metode/") { v => v.text("Slik virker kartet") }
+            v.text(" · ")
+            v.a("/personvern/") { v => v.text("Personvern") }
+        }
+        v.p { v =>
+            v.key("credit")
+            v.class("fine")
+            v.text("Laget med soppkjærlighet · ")
+            v.a("https://github.com/heggemsnes/soppsted") { v => v.attr("target", "_blank"); v.attr("rel", "noopener"); v.text("GitHub") }
+            v.text(" · ")
+            v.a("https://kult.design/") { v => v.attr("target", "_blank"); v.attr("rel", "noopener"); v.text("Kult Byrå") }
+        }
+    }
+}
+
+/// The conditions on one line, the season as a curve, and how far to trust it.
+priv fn draw_season(s: State, mut v: web.View<Msg>) {
+    let .Some(i) = s.current() else { draw_missing(s, mut v); return }
+    let .Some(w) = s.series[i].weather(s.moment.day) else { return }
+    let index = s.index_now(s.species) ?? 0.0
+    v.div { v =>
+        v.key("season")
+        v.class("season")
+        v.p { v =>
+            v.class("line")
+            v.strong { v => v.class("num"); v.text(times(index)) }
+            v.strong { v => v.text(verdict(index)) }
+            v.span { v => v.text("${soppsted.text.number(w.rr_14d, 0)} mm regn 14 d") }
+        }
+        draw_curve(s, s.series[i], mut v)
+        let source = cell_text(s, s.place.at)
+        v.p { v => v.class("fine"); v.text(if source.is_empty() { "Vær nær ${s.place_text()}" } else { "Vær nær ${s.place_text()}, $source" }) }
+        draw_trust(s, index, mut v)
+    }
+}
+
+/// What a season the model has learned from is worth, against one it has not.
+pub fn trust_text(s: State, run: soppsted.national.Run) -> str {
+    match run {
+        .Year(y) => {
+            for d in s.country.daily_seasons {
+                if d.year != y { continue }
+                return if d.trained_on_year { "Modellen har lært av funn fra $y, så den treffer bedre her enn i en ny sesong." } else { "Modellen har ikke lært av noen funn fra $y." }
+            }
+            ""
+        }
+        .Timeline(_) => "Varselet gjelder fra i dag og ni dager fram."
+    }
+}
+
+priv fn draw_trust(s: State, index: f64, mut v: web.View<Msg>) {
+    let asleep = s.moment.run == .Timeline(.Live) && index < 0.1
+    v.div { v =>
+        v.class(if asleep { "notice" } else { "trust" })
+        v.p { v => v.text(if asleep { "Det er utenfor soppsesongen nå, så kartet er nesten tomt. ${trust_text(s, s.moment.run)}" } else { trust_text(s, s.moment.run) }) }
+        if asleep {
+            v.button { v => v.type_attr("button"); v.class("link"); v.on_click(.Autumn(START_YEAR)); v.text("Se høst $START_YEAR") }
+        }
+    }
+}
+
+priv fn draw_retry(what: str, mut v: web.View<Msg>) {
+    v.p { v => v.key("failed"); v.text("$what kunne ikke hentes. Sjekk nettforbindelsen og prøv igjen.") }
+    v.button { v => v.key("retry"); v.type_attr("button"); v.class("ctl btn"); v.on_click(.Retry); v.text("Prøv igjen") }
+}
+
+priv fn draw_missing(s: State, mut v: web.View<Msg>) {
+    v.div { v =>
+        v.key("missing")
+        v.class("season season--empty")
+        v.role("status")
+        if s.load is .Failed { draw_retry("Værdataene", mut v) } else { v.p { v => v.key("wait"); v.text("Henter været …") } }
+    }
+}
+
+/// A row that folds out. `summary` is on the right, or under the title when it is `chips`.
+priv fn disclosure(id: str, title: str, open: bool, msg: Msg, chips: Vec<str>, summary: str, mut v: web.View<Msg>) {
+    v.button { v =>
+        v.type_attr("button")
+        v.class("row")
+        v.aria("expanded", yes(open))
+        v.aria("controls", id)
+        v.on_click(msg)
+        v.span { v => v.class("row__title"); v.text(title) }
+        v.span { v => v.class("row__summary"); v.text(summary) }
+        chevron(mut v)
+        if !chips.is_empty() {
+            v.span { v =>
+                v.class("chips")
+                for c in chips { v.span { v => v.key(c); v.text(c) } }
+            }
+        }
+    }
+}
+
+/// The map script looks for patches from this zoom and in.
+const HOTSPOT_MIN_ZOOM: f64 = 8.0
+/// Further out, a patch is measured in cells of 150 m or more.
+const EXACT_ZOOM: f64 = 9.5
+
+priv fn draw_patches(s: State, mut v: web.View<Msg>) {
+    let total = s.hotspots.len()
+    v.div { v =>
+        v.key("patches")
+        v.class("fold fold--patches")
+        disclosure("patch-list", "Beste flekker", s.hotspots_open, .TogglePatches, [], if total > 0 { "$total i utsnittet" } else { "" }, mut v)
+        v.div { v =>
+            v.id("patch-list")
+            v.class("fold__body")
+            v.hidden(!s.hotspots_open)
+            // Without the manifest there is no forest to wait for, though the embedded weather still shows.
+            if total == 0 && s.load is .Failed && s.hotspot_list is .Waiting {
+                draw_retry("Skogdataene", mut v)
+                return
+            }
+            if total == 0 {
+                v.p { v =>
+                    v.key("none")
+                    v.class("fine")
+                    v.text(if s.place.zoom < HOTSPOT_MIN_ZOOM { "Zoom inn på et område for å finne de beste flekkene der." }
+                        else if s.hotspot_list is .Waiting { "Kommer når skogdataene er lastet." }
+                        else { "Ingen flekker i kartutsnittet med disse valgene. Flytt kartet, eller prøv en annen dag eller færre filtre." })
+                }
+                return
+            }
+            v.ol { v =>
+                v.key("list")
+                v.class("patches")
+                for i in 0..total {
+                    let h = s.hotspots[i]
+                    v.li { v =>
+                        v.key("h$i")
+                        v.button { v =>
+                            v.type_attr("button")
+                            v.on_click(.GoTo(i))
+                            v.span { v => v.class("patches__rank num"); v.aria_hidden(); v.text("${i + 1}") }
+                            v.strong { v => v.text(rank_text(h.habitat_pct.to_f64())) }
+                            v.span { v => v.class("fine"); v.text("${h.daa} daa · ${trail_text(h.trail_m)}") }
+                        }
+                    }
+                }
+            }
+            if s.place.zoom < EXACT_ZOOM {
+                v.p { v => v.key("coarse"); v.class("fine"); v.text("Arealene er grove anslag. Zoom inn for mer nøyaktige flekker.") }
+            }
+        }
+    }
+}
+
+priv fn trail_text(metres: u64) -> str {
+    let away = soppsted.heatmap.trail_label(metres)
+    if metres == 0 { away } else { "$away til sti" }
+}
+
+/// What the map is set to, in a few words.
+priv fn filter_chips(s: State) -> Vec<str> {
+    let f = s.filter
+    let out: Vec<str> = [if f.tier is .All { "All skog" } else { f.tier.label() }]
+    if f.regional_relative { out.push("Relativt") }
+    if f.hide_clearcut { out.push("Uten hogst") }
+    if f.max_trail_m > 0 { out.push("Nær sti") }
+    if f.moisture is .Some(m) { out.push(m.label()) }
+    if !(f.forest is .Any) { out.push(f.forest.label()) }
+    if s.style.roads_on { out.push("Veier") }
+    if s.style.trails_on { out.push("Stier") }
+    out
+}
+
+/// Distances to a trail the filter offers, in metres. 0 is any distance.
+const TRAIL_STEPS: [u64; 3] = [0, 300, 600]
+
+priv fn draw_filters(s: State, mut v: web.View<Msg>) {
+    let f = s.filter
+    v.div { v =>
+        v.key("filters")
+        v.class("fold fold--filters")
+        disclosure("filter-panel", "Filter & kartlag", s.filters_open, .ToggleFilters, filter_chips(s), "Endre", mut v)
+        v.div { v =>
+            v.id("filter-panel")
+            v.class("fold__body")
+            v.hidden(!s.filters_open)
+            choices("Voksesteder", { v =>
+                for t in soppsted.filter.ALL_TIERS { choice(f.tier == t, if t is .Top10 { "10 %" } else if t is .Top5 { "5 %" } else { t.label() }, .Tier(t), mut v) }
+            }, mut v)
+            v.div { v =>
+                v.class("switches")
+                switch(f.regional_relative, "Relativt", .ToggleRelative, mut v)
+                switch(f.hide_clearcut, "Skjul hogst", .ToggleClearcut, mut v)
+            }
+            v.p { v => v.key("clearcut"); v.class("fine"); v.text("Skjul hogst fjerner skog som er hogd de siste 10 årene.") }
+            if f.regional_relative { v.p { v => v.key("relative"); v.class("fine"); v.text("Skogen rangeres mot resten av kartutsnittet, ikke mot hele Norge.") } }
+            choices("Nær sti", { v =>
+                for m in TRAIL_STEPS { choice(f.max_trail_m == m, if m == 0 { "Alle" } else { "< $m m" }, .TrailWithin(m), mut v) }
+            }, mut v)
+            choices("Skogtype", { v =>
+                for t in soppsted.filter.ALL_FORESTS { choice(f.forest == t, t.label(), .Forest(t), mut v) }
+            }, mut v)
+            v.label { v =>
+                v.class("field")
+                v.span { v => v.class("field__label"); v.text("Fukt") }
+                v.select { v =>
+                    v.class("ctl input")
+                    v.on_change(.Moisture)
+                    v.option { v => v.attr("value", ""); v.prop_bool("selected", f.moisture.is_none()); v.text("Alle") }
+                    for i in 0..soppsted.CLASS_COUNT {
+                        let m = soppsted.MoistureClass.from_index(i)
+                        v.option { v => v.attr("value", "$i"); v.prop_bool("selected", f.moisture == .Some(m)); v.text(m.long_label()) }
+                    }
+                }
+            }
+            if f.extras() > 0 { v.button { v => v.key("reset"); v.type_attr("button"); v.class("link"); v.on_click(.ResetFilters); v.text("Nullstill filter") } }
+            choices("Stil", { v =>
+                for l in ALL_LOOKS { choice(s.style.look == l, look_label(l), .Look(l), mut v) }
+            }, mut v)
+            v.label { v =>
+                v.class("field field--slider")
+                v.span { v => v.class("field__label"); v.text("Synlighet") }
+                v.span { v => v.class("num"); v.text("${s.style.opacity} %") }
+                v.input { v =>
+                    v.type_attr("range")
+                    v.class("range")
+                    v.attr("min", "20")
+                    v.attr("max", "100")
+                    v.attr("step", "1")
+                    v.value_prop("${s.style.opacity}")
+                    v.on_input(.Opacity)
+                }
+            }
+            v.div { v =>
+                v.class("switches")
+                switch(s.style.roads_on, "Veier", .ToggleRoads, mut v)
+                switch(s.style.trails_on, "Stier", .ToggleTrails, mut v)
+            }
+            draw_photo_key(mut v)
+        }
+    }
+}
+
+priv fn look_label(l: Look) -> str {
+    match l {
+        .Zones => "Soner"
+        .Smooth => "Mykt"
+        .Cells => "Rutenett"
+    }
+}
+
+/// Norge i bilder needs a personal key. The map script handles it, so it never enters the island.
+priv fn draw_photo_key(mut v: web.View<Msg>) {
+    v.details { v =>
+        v.class("nib")
+        v.summary { v => v.text("Høyoppløst norsk flyfoto") }
+        v.form { v =>
+            v.id("nib")
+            v.p { v =>
+                v.class("fine")
+                v.text("Norge i bilder har de skarpeste bildene. ")
+                v.a("https://services.norgeibilder.no/token") { v => v.attr("target", "_blank"); v.attr("rel", "noopener"); v.text("Hent en gratis nøkkel") }
+                v.text(" og lim den inn. Den lagres bare i denne nettleseren og sendes bare til Norge i bilder.")
+            }
+            v.div { v =>
+                v.class("nib__row")
+                v.input { v =>
+                    v.type_attr("password")
+                    v.name_attr("token")
+                    v.class("ctl input")
+                    v.attr("autocomplete", "off")
+                    v.attr("spellcheck", "false")
+                    v.placeholder("Nøkkel")
+                    v.aria_label("Nøkkel til Norge i bilder")
+                }
+                v.button { v => v.type_attr("submit"); v.class("ctl btn"); v.text("Bruk") }
+            }
+            v.button { v => v.type_attr("button"); v.class("link"); v.attr("data-nib", "clear"); v.attr("hidden", ""); v.text("Slett nøkkelen") }
+            v.p { v => v.id("nib-note"); v.class("fine"); v.role("status") }
+        }
+    }
+}
+
+// ── One place ────────────────────────────────────────────────────────────────
+
+/// "Topp 3 % i Norge" for the 97th percentile. The very best still reads as 1.
+pub fn rank_text(habitat_pct: f64) -> str { if habitat_pct < 50.0 { "Under middels i Norge" } else { "${top_text(habitat_pct)} i Norge" } }
+
+/// "Topp 3 %"
+pub fn top_text(habitat_pct: f64) -> str {
+    if habitat_pct < 50.0 { return "under middels" }
+    "Topp ${soppsted.text.number(std.f64.max(100.0 - std.f64.min(habitat_pct, 100.0), 1.0), 0)} %"
+}
+
+/// "Svært godt kantarellsted". Names of two words cannot be joined to another.
+pub fn spot_words(name: str, habitat_pct: f64) -> str {
+    let how = if habitat_pct >= 90.0 { "Svært godt" } else if habitat_pct >= 75.0 { "Godt" } else if habitat_pct >= 50.0 { "Brukbart" } else { "Lite egnet" }
+    if name.contains(" ") { "$how sted for $name" } else { "$how ${name}sted" }
+}
+
+priv fn draw_back(mut v: web.View<Msg>) {
+    v.button { v =>
+        v.key("back")
+        v.type_attr("button")
+        v.class("back")
+        v.on_click(.Back)
+        icon("0 0 16 14", "M7 1L1 7l6 6M1 7h14", "ico", mut v)
+        v.text("Tilbake til kart")
+    }
+}
+
+priv fn has_digit(text: str) -> bool {
+    for d in 0..10u64 { if text.contains("$d") { return true } }
+    false
+}
+
+priv fn fact(name: str, value: str, mut v: web.View<Msg>) {
+    v.div { v =>
+        v.dt { v => v.text(name) }
+        v.dd { v =>
+            // Words are easier to read in the ordinary font.
+            if has_digit(value) { v.class("num") }
+            v.text(value)
+        }
+    }
+}
+
+/// NGU's five steps from poor to rich in lime.
+priv fn lime_text(lime: f64) -> str {
+    if lime < 0.5 { "ikke kartlagt" }
+    else if lime < 1.5 { "svært lite" }
+    else if lime < 2.5 { "lite" }
+    else if lime < 3.5 { "middels" }
+    else if lime < 4.5 { "mye" }
+    else { "svært mye" }
+}
+
+/// A tree has to make up this much of the forest, in percent, to be named.
+const TREE_MIN: u64 = 5
+
+/// "46 % furu · 31 % lauv · 23 % gran": the forest by NIBIO's SR16, most of first.
+pub fn trees_text(t: Trees) -> str {
+    let (spruce, pine, deciduous) = match t {
+        .Mix { spruce, pine, deciduous } => (spruce, pine, deciduous)
+        .Unmapped => return "Ikke kartlagt i SR16"
+        .Missing => return "Ikke hentet"
+    }
+    let trees: Vec<(u64, str)> = [(whole(spruce), "gran"), (whole(pine), "furu"), (whole(deciduous), "lauv")]
+    trees.sort_by { a, b => b.0.cmp(a.0) }
+    let out: Vec<str> = []
+    for (pct, name) in trees {
+        // The space before the name does not break, so a line can only end between two trees.
+        if pct >= TREE_MIN { out.push("$pct\u{a0}%\u{a0}$name") }
+    }
+    std.text.join(out, " · ")
+}
+
+priv fn whole(pct: f64) -> u64 { std.f64.clamp(pct + 0.5, 0.0, 100.0).to_u64() }
+
+/// What the open point is worth, and how to get rid of it. Stays in place while the rest scrolls.
+priv fn draw_spot_head(s: State, p: Pick, mut v: web.View<Msg>) {
+    let habitat = p.habitat_of(s.species)
+    v.header { v =>
+        v.key("spot-head")
+        v.class("spot-head")
+        draw_back(mut v)
+        v.div { v =>
+            v.key("verdict")
+            v.class("verdict")
+            v.role("status")
+            v.h2 { v =>
+                v.text(match p.ground {
+                    .NotForest => "Ikke skog her"
+                    .Unknown => "Ukjent mark"
+                    .Forest => match habitat { .Some(h) => rank_text(h), .None => "Slår opp stedet …" }
+                })
+            }
+            if p.ground is .Forest && habitat is .Some(h) {
+                v.p { v =>
+                    v.key("words")
+                    v.class("verdict__words")
+                    v.span { v => v.text(spot_words(s.chosen().name_lower(), h)) }
+                    // A wide screen has it on the next line, among the facts.
+                    if s.index_at(p, s.species, s.moment) is .Some(x) { v.span { v => v.key("now"); v.class("verdict__now"); v.text(" · ${times(x)} normalt") } }
+                }
+            }
+        }
+        // The marker on the map and Escape press this button too.
+        v.button { v =>
+            v.key("clear")
+            v.type_attr("button")
+            v.class("ctl clear")
+            v.data("clear-pick", "1")
+            v.aria_label("Fjern valgt sted")
+            v.attr("title", "Fjern valgt sted")
+            v.on_click(.Back)
+            cross(mut v)
+        }
+    }
+    v.div { v =>
+        v.key("spot-acts")
+        v.class("spot-acts")
+        v.button { v =>
+            v.type_attr("button")
+            v.class("ctl btn log")
+            v.aria("haspopup", "dialog")
+            v.on_click(.OpenForm)
+            icon("0 0 16 16", "M8 1v14M1 8h14", "ico", mut v)
+            v.text("Logg funn her")
+        }
+        v.button { v =>
+            v.type_attr("button")
+            v.class("ctl btn more")
+            v.aria("expanded", yes(s.sheet is .Full))
+            v.aria("controls", "rail-body")
+            v.on_click(.ToggleSheet)
+            v.text("Detaljer")
+            chevron(mut v)
+        }
+    }
+}
+
+priv fn draw_spot(s: State, mut v: web.View<Msg>) {
+    let .Some(p) = s.pick else { return }
+    v.section { v =>
+        v.key("spot")
+        v.class("pane spot")
+        v.aria_label("Stedsrapport")
+        draw_missed(s, mut v)
+        if p.recent_clearcut { v.p { v => v.key("cut"); v.class("notice"); v.text("Skogen her er hogd de siste ti årene.") } }
+        match p.ground {
+            .NotForest => v.p { v => v.key("why"); v.text("Vann, åpent areal eller utenfor skogkartet. Trykk i skogen for å se forholdene.") }
+            .Unknown => v.p { v => v.key("why"); v.text("Stedet ligger utenfor skogkartet, eller kartet er ikke lastet.") }
+            .Forest => draw_facts(s, p, mut v)
+        }
+        if p.ground is .Forest { draw_best_species(s, p, mut v) }
+        v.p { v =>
+            v.key("where")
+            v.class("fine")
+            v.span { v => v.class("num"); v.text(coords_text(p.at, 5)) }
+            let source = cell_text(s, p.at)
+            if !source.is_empty() { v.br(); v.text("Værpunkt $source") }
+        }
+    }
+}
+
+priv fn draw_facts(s: State, p: Pick, mut v: web.View<Msg>) {
+    v.dl { v =>
+        v.key("facts")
+        v.class("facts")
+        fact(match s.date() { .Some(d) => "Forhold ${soppsted.text.short_date(d)}", .None => "Forhold valgt dato" }, match s.index_at(p, s.species, s.moment) { .Some(x) => "${times(x)} normalt", .None => "henter …" }, mut v)
+        fact("Treslag", trees_text(p.trees), mut v)
+        fact("Skogbunn", p.class.label(), mut v)
+        fact("Kalk", lime_text(p.lime), mut v)
+        fact("Avstand til sti", soppsted.heatmap.trail_label(p.trail_m), mut v)
+        fact("Høyde", "${soppsted.text.number(p.elevation_m, 0)} moh.", mut v)
+    }
+}
+
+/// Species listed for an open point.
+const BEST_SPECIES: u64 = 3
+
+/// What else the point suits, whatever the season.
+priv fn draw_best_species(s: State, p: Pick, mut v: web.View<Msg>) {
+    let loading = false
+    for h in p.habitat { if h < 0.0 { loading = true } }
+    v.div { v =>
+        v.key("best")
+        v.class("best")
+        v.h3 { v => v.text("Passer best her") }
+        if loading {
+            v.p { v => v.key("wait"); v.class("fine"); v.text("Sammenligner artene …") }
+            return
+        }
+        v.ol { v =>
+            v.key("list")
+            for i in p.best(BEST_SPECIES) {
+                v.li { v =>
+                    v.key(s.country.species[i].slug)
+                    v.button { v =>
+                        v.type_attr("button")
+                        v.class("ctl")
+                        v.data("best", s.country.species[i].slug)
+                        v.aria("pressed", yes(i == s.species))
+                        v.on_click(.Species(i))
+                        v.span { v => v.text(s.country.species[i].name) }
+                        v.span { v => v.class("num"); v.text(top_text(p.habitat[i])) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ── The diary ────────────────────────────────────────────────────────────────
+
+/// A line in the diary, whichever version of the site it is from.
+priv struct Row {
+    pub day: str
+    pub id: u64
+    pub title: str
+    pub detail: str
+    pub note: str
+}
+
+priv fn rows_of(s: State) -> Vec<Row> {
+    let out: Vec<Row> = []
+    for x in s.book.visits {
+        let what = match x.amount { .Some(a) => "${a.label()} funn", .None => "bomtur" }
+        let said = opinion_text(x.opinion)
+        let place = if x.name.is_empty() { "" } else { "${x.name} · " }
+        out.push(Row {
+            day: std.time.format_date(x.date), id: x.id
+            title: "${s.country.species_name(x.species)}, ${soppsted.text.lower_first(what)}"
+            detail: "$place${soppsted.text.medium_date(x.date)}${if said.is_empty() { "" } else { " · $said" }}"
+            note: x.note.clone()
+        })
+    }
+    // Newest first.
+    out.sort_by { a, b => if a.day == b.day { b.id.cmp(a.id) } else { b.day.cmp(a.day) } }
+    out
+}
+
+/// "Topp 7 % og 1,80×", or what there is of it.
+pub fn opinion_text(o: soppsted.diary.Opinion) -> str {
+    match (o.habitat, o.index) {
+        (.Some(h), .Some(x)) => "${top_text(h)} og ${times(x)}"
+        (.Some(h), .None) => top_text(h)
+        (.None, .Some(x)) => times(x)
+        (.None, .None) => ""
+    }
+}
+
+/// How often the model and the visitor agree. Nothing until there is a find it had an opinion on.
+priv fn agreement(s: State) -> str {
+    let (known, good, ripe) = (0u64, 0u64, 0u64)
+    for x in s.book.visits {
+        if x.amount.is_none() { continue }
+        if x.opinion.habitat is .Some(h) && x.opinion.index is .Some(i) {
+            known += 1
+            if h >= 75.0 { good += 1 }
+            if i >= 1.0 { ripe += 1 }
+        }
+    }
+    if known == 0 { return "" }
+    "$good av ${count(known, "funn", "funn")} var på steder kartet regner til topp 25\u{a0}%. $ripe var på dager med minst normale forhold."
+}
+
+priv fn draw_diary(s: State, mut v: web.View<Msg>) {
+    v.section { v =>
+        v.key("diary")
+        v.class("pane diary")
+        v.aria_label("Dagbok")
+        draw_back(mut v)
+        v.h2 { v => v.key("title"); v.text("Dagbok") }
+        if s.diary_damaged {
+            v.p { v => v.key("bad"); v.role("alert"); v.class("error"); v.text("Den lagrede dagboken kunne ikke leses. Den er ikke endret, og nye turer blir borte når du lukker siden.") }
+        } else if s.diary_unsaved {
+            v.p { v => v.key("unsaved"); v.role("alert"); v.class("error"); v.text("Nettleseren lagret ikke dagboken. Turene blir borte når du lukker siden. Det skjer ofte i privat modus.") }
+        }
+        if s.removed is .Some(_) {
+            v.p { v =>
+                v.key("undo")
+                v.class("notice notice--row")
+                v.role("status")
+                v.text("Turen er slettet.")
+                v.button { v => v.type_attr("button"); v.class("link"); v.on_click(.Undo); v.text("Angre") }
+            }
+        }
+        let said = agreement(s)
+        if !said.is_empty() { v.p { v => v.key("agree"); v.class("diary__sum"); v.text(said) } }
+        if s.book.len() == 0 {
+            v.p { v => v.key("none"); v.text("Ingen turer ennå. Registrer både funn og bomturer, så ser du hvor ofte kartet hadde rett.") }
+        } else {
+            v.ul { v =>
+                v.key("list")
+                for r in rows_of(s) {
+                    v.li { v =>
+                        v.key("r${r.id}")
+                        v.button { v =>
+                            v.type_attr("button")
+                            v.class("diary__open")
+                            v.on_click(.Visit(r.id))
+                            v.strong { v => v.text(r.title) }
+                            v.span { v => v.text(r.detail) }
+                            if !r.note.is_empty() { v.span { v => v.class("diary__note"); v.text(r.note) } }
+                        }
+                        v.button { v => v.type_attr("button"); v.class("link"); v.aria_label("Slett ${r.title}, ${r.detail}"); v.on_click(.Remove(r.id)); v.text("Slett") }
+                    }
+                }
+            }
+        }
+        draw_promise(mut v)
+    }
+}
+
+priv fn draw_promise(mut v: web.View<Msg>) {
+    v.p { v =>
+        v.key("promise")
+        v.class("promise")
+        icon("0 0 18 20", "M2 9h14v10H2zM5 9V6a4 4 0 0 1 8 0v3", "ico", mut v)
+        v.span { v => v.text("Lagres kun lokalt i nettleseren din. Soppstedene dine sendes aldri til noen server.") }
+    }
+}
+
+priv fn count(n: u64, one: str, many: str) -> str {
+    if n == 1 { "1 $one" } else { "$n $many" }
+}

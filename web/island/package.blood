@@ -1,0 +1,13 @@
+/// The interactive Soppsted island: one zero-import wasm32 module built on `web.IslandHost`.
+Package {
+    name: "sopp_island"
+    src: "."
+    entry: "sopp_island.root"
+    deps: [
+        Dep { name: "web", caps: [] }
+        Dep { name: "soppsted", caps: [] }
+    ]
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["bw_*"] }
+}

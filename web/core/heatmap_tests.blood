@@ -1,0 +1,36 @@
+namespace soppsted.heatmap
+
+test "the ramp starts at the cutoff and runs from yellow to red" {
+    assert ramp(0.2199).a == 0
+    assert ramp(0.22) == Rgba { r: 234, g: 179, b: 8, a: 82 }
+    assert ramp(0.61) == Rgba { r: 249, g: 115, b: 22, a: 153 }
+    assert ramp(1.0) == Rgba { r: 220, g: 38, b: 38, a: 224 }
+}
+
+test "the score matches the shared formula and stays within 0 and 1" {
+    // Computed in Python.
+    let want: [(u8, f64, f64); 7] = [
+        (128, 1.0, 0.2708732708669328), (200, 1.0, 0.49479259010729565), (255, 1.0, 0.6868500537309586),
+        (200, 2.5, 0.7317784610364352), (230, 2.5, 0.8837342908579024), (255, 2.5, 1.0), (230, 5.0, 0.9659343845199982),
+    ]
+    for (habitat, m, expected) in want { assert std.f64.abs(score(habitat, m) - expected) < 1e-12 }
+    for h in 0..256u64 {
+        assert score(h.to_u8(), 0.0) == 0.0 && ramp(score(h.to_u8(), 0.0)).a == 0
+        assert score(h.to_u8(), -1.0) == 0.0
+    }
+    assert score(0, 5.5) == 0.0
+}
+
+test "a boom week still ranks the forest: only the best tenth turns deep red" {
+    for m in [2.5f64, 3.5, 5.0] {
+        let red: u64 = 0
+        for h in 1..256u64 { if score(h.to_u8(), m) >= 0.95 { red += 1 } }
+        assert red >= 12 && red <= 38
+        assert score(153, m) < 0.62
+    }
+}
+
+test "distance to a trail reads as a distance" {
+    let cases: [(u64, str); 5] = [(0, "ved stien"), (120, "~120 m"), (990, "~990 m"), (1240, "~1,2 km"), (2550, "> 2,5 km")]
+    for (m, want) in cases { std.test.assert_eq(want, trail_label(m), want) }
+}

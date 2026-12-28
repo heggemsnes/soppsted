@@ -1,0 +1,21 @@
+namespace soppsted.text
+
+test "numbers get a decimal comma and a real minus sign, and zero gets none" {
+    assert number(2.25, 2) == "2,25"
+    assert number(-3.25, 1).starts_with("−3,")
+    assert number(-0.04, 1) == "0,0"
+}
+
+test "dates in three lengths" {
+    let d = std.time.parse_date("2024-09-11")?
+    assert long_date(d) == "11. september 2024" && medium_date(d) == "11. sep. 2024" && short_date(d) == "11. sep."
+    let months = [month_abbr(std.time.add_months(std.time.parse_date("2024-01-01")?, m)) for m in 0..12i64]
+    assert std.text.join(months, " ") == "jan. feb. mars april mai juni juli aug. sep. okt. nov. des."
+}
+
+test "names lose their capital inside a sentence, also in Norwegian" {
+    assert lower_first("Kantarell") == "kantarell"
+    assert lower_first("Østerssopp") == "østerssopp"
+    assert lower_first("Åkersopp") == "åkersopp"
+    assert lower_first("") == ""
+}

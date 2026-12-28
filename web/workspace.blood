@@ -1,0 +1,13 @@
+/// Soppsted in Blood. `core` holds all domain logic; `island` is the page that runs in the browser,
+/// `site` builds the files, and `probe` is only for the tests.
+Workspace {
+    toolchain: "0.0.25"
+    members: [
+        "core"
+        "island"
+        "probe"
+        "site"
+        "vendor/blood-web/pkg/web"
+        "vendor/blood-web/pkg/web_build"
+    ]
+}

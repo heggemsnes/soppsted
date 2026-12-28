@@ -1,0 +1,544 @@
+/// All of Norway: `norway_manifest.json`, and the `timing_*.bin` grids with the fruiting multipliers
+/// and the weather of every national weather cell. Text and bytes in, numbers out: the caller finds
+/// the files.
+///
+/// A grid is little-endian: "SCTG", then version, cells, species, moisture classes and days as u32.
+/// After that one byte per multiplier, `[cell][species][class][day]`, and eight bytes of weather per
+/// `[cell][day]`.
+namespace soppsted.national
+
+/// The file is not what we read.
+@derive(Show)
+pub struct Invalid { pub what: str }
+
+/// The weather cells, by position in the grids.
+pub struct Cells {
+    pub lat: Vec<f64>
+    pub lon: Vec<f64>
+    /// Metres above sea level.
+    pub alt: Vec<f64>
+}
+
+pub fn Cells.len(c: Cells) -> u64 { c.lat.len() }
+
+pub fn Cells.position(c: Cells, i: u64) -> soppsted.geo.LatLon { soppsted.geo.LatLon { lat: c.lat[i], lon: c.lon[i] } }
+
+/// A place to jump to.
+pub struct Bookmark {
+    pub name: str
+    pub at: soppsted.geo.LatLon
+    pub zoom: f64
+}
+
+@derive(Copy)
+pub struct Bounds { pub west: f64, pub south: f64, pub east: f64, pub north: f64 }
+
+/// The PMTiles archives, by file name under `Country.base_url`.
+pub struct Tiles {
+    pub min_zoom: u64
+    pub max_zoom: u64
+    pub bounds: Bounds
+    /// Species `i` is channel `i % 4` of number `i / 4`.
+    pub habitat: Vec<str>
+    pub meta: str
+    pub extra: str
+    pub terrain: str
+    /// Pine, broadleaves and spruce from NIBIO SR16. Empty in manifests from before there was such an archive.
+    pub trees: str = ""
+    pub trails: str
+}
+
+pub struct Timeline {
+    pub season: soppsted.Season
+    pub file: str
+    pub dates: Vec<std.time.Date>
+}
+
+/// A whole mushroom season day by day, 1 June to 30 November, with nothing left out in between.
+pub struct DailySeason {
+    pub year: u64
+    pub file: str
+    pub dates: Vec<std.time.Date>
+    /// Whether finds from this year taught the model. If so, the map looks better than it is.
+    pub trained_on_year: bool
+}
+
+/// One grid on the server: a year day by day, or one of the older timelines.
+@derive(Copy, Eq, Show)
+pub enum Run { Year(u64), Timeline(soppsted.Season) }
+
+/// "2026" or "live_9d".
+pub fn Run.key(r: Run) -> str {
+    match r {
+        .Year(y) => "$y"
+        .Timeline(s) => s.slug()
+    }
+}
+
+pub fn Run.from_key(key: str) -> Option<Run> {
+    if soppsted.Season.from_slug(key) is .Some(s) { return .Some(.Timeline(s)) }
+    let y = std.num.parse_u64(key) ?? 0
+    if key.len() == 4 && y >= 1000 { .Some(.Year(y)) } else { .None }
+}
+
+pub struct Country {
+    pub generated_at: str
+    pub base_url: str
+    /// In manifest order, which is also the order in the grids and the habitat archives.
+    pub species: Vec<soppsted.Species>
+    pub tiles: Option<Tiles>
+    pub bookmarks: Vec<Bookmark>
+    pub cells: Cells
+    pub timelines: Vec<Timeline>
+    /// Oldest first. Empty in a manifest from before there were any.
+    pub daily_seasons: Vec<DailySeason>
+}
+
+pub fn Country.empty() -> Country {
+    Country { generated_at: "", base_url: "", species: [], tiles: .None, bookmarks: [], cells: Cells { lat: [], lon: [], alt: [] }, timelines: [], daily_seasons: [] }
+}
+
+/// The days of a season. Empty if the manifest lacks it.
+pub fn Country.dates(c: Country, season: soppsted.Season) -> Vec<std.time.Date> {
+    for t in c.timelines {
+        if t.season == season { return t.dates.clone() }
+    }
+    []
+}
+
+/// The days of a run. Empty if the manifest lacks it.
+pub fn Country.run_dates(c: Country, run: Run) -> Vec<std.time.Date> {
+    match run {
+        .Timeline(s) => c.dates(s)
+        .Year(y) => {
+            for d in c.daily_seasons { if d.year == y { return d.dates.clone() } }
+            []
+        }
+    }
+}
+
+/// The runs the calendar is made of: every daily season, and the forecast.
+priv fn Country.calendar(c: Country) -> Vec<Run> {
+    let out: Vec<Run> = [Run.Year(d.year) for d in c.daily_seasons]
+    if !c.dates(.Live).is_empty() { out.push(.Timeline(.Live)) }
+    out
+}
+
+/// A day that has a map.
+@derive(Copy, Eq, Show)
+pub struct Moment { pub run: Run, pub day: u64 }
+
+/// Which run a date is in, and which day of it. Nothing in the winter gaps.
+pub fn Country.find_date(c: Country, date: std.time.Date) -> Option<Moment> {
+    for run in c.calendar() {
+        let dates = c.run_dates(run)
+        for i in 0..dates.len() { if dates[i] == date { return .Some(Moment { run, day: i }) } }
+    }
+    .None
+}
+
+/// The day closest to `date` that has a map: the date itself, or else the edge of a season. Of two
+/// just as close, the earlier.
+pub fn Country.closest_date(c: Country, date: std.time.Date) -> Option<Moment> {
+    if c.find_date(date) is .Some(m) { return .Some(m) }
+    let wanted = day_number(date)
+    let best: Option<Moment> = .None
+    let least: i64 = 0
+    for run in c.calendar() {
+        let dates = c.run_dates(run)
+        for i in [0u64, dates.len() - 1] {
+            let ahead = day_number(dates[i]) - wanted
+            let away = if ahead < 0 { -ahead } else { ahead }
+            if best.is_none() || away < least {
+                best = .Some(Moment { run, day: i })
+                least = away
+            }
+        }
+    }
+    best
+}
+
+/// The next day with a map after `date`, or the one before it. Steps over the winters.
+pub fn Country.step_date(c: Country, date: std.time.Date, forward: bool) -> Option<Moment> {
+    let from = day_number(date)
+    let best: Option<Moment> = .None
+    let least: i64 = 0
+    for run in c.calendar() {
+        let dates = c.run_dates(run)
+        for i in 0..dates.len() {
+            let away = if forward { day_number(dates[i]) - from } else { from - day_number(dates[i]) }
+            if away > 0 && (best.is_none() || away < least) {
+                best = .Some(Moment { run, day: i })
+                least = away
+            }
+        }
+    }
+    best
+}
+
+priv fn day_number(d: std.time.Date) -> i64 { std.time.days_from_civil(d) }
+
+/// Falls back to the slug, so a saved spot keeps a label if its species leaves the manifest.
+pub fn Country.species_name(c: Country, slug: str) -> str {
+    match soppsted.find_species(c.species, slug) {
+        .Some(i) => c.species[i].name.clone()
+        .None => slug.clone()
+    }
+}
+
+/// Bookmarks closer in than this are places; the others are overviews.
+const PLACE_ZOOM: f64 = 8.0
+/// How far from a place we still say "near" it.
+const NEAR_KM: f64 = 40.0
+
+/// The bookmarked place `at` is close to, if any.
+pub fn Country.place_near(c: Country, at: soppsted.geo.LatLon) -> Option<str> {
+    let best = NEAR_KM * NEAR_KM
+    let name: Option<str> = .None
+    for b in c.bookmarks {
+        let d = square_km(b.at, at)
+        if b.zoom >= PLACE_ZOOM && d < best {
+            best = d
+            name = .Some(b.name.clone())
+        }
+    }
+    name
+}
+
+const KM_PER_DEGREE: f64 = 111.2
+const RAD: f64 = 0.017453292519943295
+
+/// Squared distance on a flat map around `to`. Within a few hundred km that ranks places correctly.
+@inline
+priv fn square_km(from: soppsted.geo.LatLon, to: soppsted.geo.LatLon) -> f64 {
+    let north = (from.lat - to.lat) * KM_PER_DEGREE
+    let east = (from.lon - to.lon) * KM_PER_DEGREE * std.f64.cos(to.lat * RAD)
+    north * north + east * east
+}
+
+/// The weather cell closest to a position. 0 if there are none.
+pub fn nearest_cell(cells: Cells, lat: f64, lon: f64) -> u64 {
+    let here = soppsted.geo.LatLon { lat, lon }
+    let best: u64 = 0
+    let least = std.f64.INFINITY
+    for i in 0..cells.len() {
+        let d = square_km(cells.position(i), here)
+        if d < least {
+            least = d
+            best = i
+        }
+    }
+    best
+}
+
+/// One cell's part in the weather at a point.
+@derive(Copy)
+pub struct Share { pub cell: u64, pub weight: f64 }
+
+/// Cells that count at a point.
+const BLEND_CELLS: u64 = 6
+
+/// The cells around a position and how much each counts, adding up to 1. A map drawn with these has
+/// no edges: at a cell only that cell counts, and one that drops out of the closest six has by then
+/// faded to nothing (modified Shepard weights).
+pub fn blend(cells: Cells, lat: f64, lon: f64) -> Vec<Share> {
+    let here = soppsted.geo.LatLon { lat, lon }
+    // The closest first, and one more, whose distance is where the weights reach 0.
+    let near: Vec<Share> = []
+    for i in 0..cells.len() {
+        let d = square_km(cells.position(i), here)
+        if near.len() > BLEND_CELLS && d >= near[BLEND_CELLS].weight { continue }
+        if near.len() > BLEND_CELLS { let _ = near.pop() ?? Share { cell: 0, weight: 0.0 } }
+        near.push(Share { cell: i, weight: d })
+        let k = near.len() - 1
+        while k > 0 && near[k].weight < near[k - 1].weight {
+            let closer = near[k]
+            near[k] = near[k - 1]
+            near[k - 1] = closer
+            k -= 1
+        }
+    }
+    if near.is_empty() { return near }
+    if near.len() <= BLEND_CELLS || near[0].weight < 1e-9 { return [Share { cell: near[0].cell, weight: 1.0 }] }
+    let reach = std.f64.sqrt(near[BLEND_CELLS].weight)
+    let total = 0.0
+    let out: Vec<Share> = Vec.with_capacity(BLEND_CELLS)
+    for k in 0..BLEND_CELLS {
+        let w = 1.0 / std.f64.sqrt(near[k].weight) - 1.0 / reach
+        out.push(Share { cell: near[k].cell, weight: w * w })
+        total += w * w
+    }
+    // Seven cells at the very same distance.
+    if !(total > 0.0) { return [Share { cell: near[0].cell, weight: 1.0 }] }
+    for k in 0..out.len() { out[k].weight = out[k].weight / total }
+    out
+}
+
+// ── The manifest ─────────────────────────────────────────────────────────────
+
+/// Reads what is there: the seed of the website leaves most of it out. What is there must be sound.
+pub fn parse(text: str) -> Country fails { std.json.Bad, Invalid } {
+    let root = std.json.Cursor.new(text)
+    let species = parse_species(root.field("species")?)?
+    let timelines: Vec<Timeline> = []
+    if root.opt_field("timelines")? is .Some(all) {
+        for s in soppsted.ALL_SEASONS {
+            if all.opt_field(s.slug())? is .Some(raw) { timelines.push(parse_timeline(s, raw)?) }
+        }
+    }
+    Country {
+        generated_at: root.str_or("generated_at", "")?, base_url: root.str_or("base_url", "")?, species, timelines
+        daily_seasons: if root.opt_field("daily_seasons")? is .Some(d) { parse_daily_seasons(d)? } else { [] }
+        tiles: if root.opt_field("tiles")? is .Some(t) { .Some(parse_tiles(t)?) } else { .None }
+        bookmarks: if root.opt_field("bookmarks")? is .Some(b) { parse_bookmarks(b)? } else { [] }
+        cells: if root.opt_field("weather_cells")? is .Some(w) { parse_cells(w)? } else { Cells { lat: [], lon: [], alt: [] } }
+    }
+}
+
+/// `parse`, for a program that needs the archives, the cells and every season.
+pub fn parse_complete(text: str) -> Country fails { std.json.Bad, Invalid } {
+    let c = parse(text)?
+    if c.base_url.is_empty() || c.generated_at.is_empty() { fail Invalid { what: "no address or no time" } }
+    let .Some(t) = c.tiles else { fail Invalid { what: "no tiles" } }
+    if t.habitat.len() != (c.species.len() + 3) / 4 { fail Invalid { what: "${t.habitat.len()} habitat archives for ${c.species.len()} species" } }
+    if c.cells.len() == 0 { fail Invalid { what: "no weather cells" } }
+    for s in soppsted.ALL_SEASONS {
+        if c.dates(s).is_empty() { fail Invalid { what: "${s.slug()} missing" } }
+    }
+    c
+}
+
+/// The species list.
+priv fn parse_species(move list: std.json.Cursor) -> Vec<soppsted.Species> fails { std.json.Bad, Invalid } {
+    let out: Vec<soppsted.Species> = []
+    while list.next_elem()? is .Some(node) {
+        let slug = node.field("slug")?.as_str()?
+        if !soppsted.is_slug(slug) { fail Invalid { what: "'$slug' is not a slug of a-z, 0-9, _ and -" } }
+        if soppsted.find_species(out, slug) is .Some(_) { fail Invalid { what: "$slug is listed twice" } }
+        let start = node.field("season_start_doy")?.as_u64()?
+        let end = node.field("season_end_doy")?.as_u64()?
+        if start > 366 || end > 366 { fail Invalid { what: "$slug has a season outside the year" } }
+        out.push(soppsted.Species {
+            slug, name: node.field("name")?.as_str()?, scientific: node.field("scientific")?.as_str()?
+            detectability: node.field("detectability")?.as_f64()?
+            season_start_doy: start.to_u32(), season_end_doy: end.to_u32()
+        })
+    }
+    if out.is_empty() { fail Invalid { what: "no species" } }
+    out
+}
+
+priv fn parse_timeline(season: soppsted.Season, raw: std.json.Cursor) -> Timeline fails { std.json.Bad, Invalid } {
+    Timeline { season, file: raw.str_or("file", "")?, dates: parse_dates(season.slug(), raw)? }
+}
+
+priv fn parse_dates(of: str, raw: std.json.Cursor) -> Vec<std.time.Date> fails { std.json.Bad, Invalid } {
+    let dates: Vec<std.time.Date> = []
+    let list = raw.field("dates")?
+    while list.next_elem()? is .Some(d) {
+        let day = d.as_str()?
+        dates.push(std.time.parse_date(day) catch { std.Malformed { .. } => fail Invalid { what: "$of has the date '$day'" } })
+    }
+    if dates.is_empty() { fail Invalid { what: "$of has no days" } }
+    dates
+}
+
+priv fn parse_daily_seasons(move all: std.json.Cursor) -> Vec<DailySeason> fails { std.json.Bad, Invalid } {
+    let out: Vec<DailySeason> = []
+    while all.next_field()? is .Some(f) {
+        let season = parse_daily(std.text.from_utf8_lossy(f.key_raw), f.value)?
+        if out.len() > 0 && out[out.len() - 1].year >= season.year { fail Invalid { what: "the daily seasons are out of order" } }
+        out.push(move season)
+    }
+    out
+}
+
+/// A gap in the days would shift every date after it, so it is refused here.
+priv fn parse_daily(key: str, raw: std.json.Cursor) -> DailySeason fails { std.json.Bad, Invalid } {
+    let .Some(.Year(year)) = Run.from_key(key) else { fail Invalid { what: "the daily season '$key' is not a year" } }
+    let dates = parse_dates(key, raw)?
+    for i in 0..dates.len() {
+        if dates[i].year.to_i64() != year.to_i64() || day_number(dates[i]) != day_number(dates[0]) + i.to_i64() { fail Invalid { what: "$key skips a day" } }
+    }
+    DailySeason { year, file: raw.str_or("file", "")?, dates, trained_on_year: raw.field("trained_on_year")?.as_bool()? }
+}
+
+priv fn parse_tiles(t: std.json.Cursor) -> Tiles fails { std.json.Bad, Invalid } {
+    let b = t.field("bounds")?
+    let files = t.field("archives")?
+    let habitat: Vec<str> = []
+    let list = files.field("hab")?
+    while list.next_elem()? is .Some(f) { habitat.push(f.as_str()?) }
+    let out = Tiles {
+        min_zoom: t.field("minzoom")?.as_u64()?, max_zoom: t.field("maxzoom")?.as_u64()?
+        bounds: Bounds { west: b.index(0)?.as_f64()?, south: b.index(1)?.as_f64()?, east: b.index(2)?.as_f64()?, north: b.index(3)?.as_f64()? }
+        habitat, meta: files.field("meta")?.as_str()?, extra: files.field("extra")?.as_str()?
+        terrain: files.field("terrain")?.as_str()?, trees: files.str_or("trees", "")?, trails: files.field("trails")?.as_str()?
+    }
+    if out.min_zoom > out.max_zoom || out.max_zoom > 24 { fail Invalid { what: "tiles from zoom ${out.min_zoom} to ${out.max_zoom}" } }
+    if out.bounds.west >= out.bounds.east || out.bounds.south >= out.bounds.north { fail Invalid { what: "the tiles cover nothing" } }
+    out
+}
+
+priv fn parse_bookmarks(move all: std.json.Cursor) -> Vec<Bookmark> fails { std.json.Bad } {
+    let out: Vec<Bookmark> = []
+    while all.next_field()? is .Some(f) {
+        let name = std.json.decode<str>("\"${std.text.from_utf8_lossy(f.key_raw)}\"")?
+        let v = f.value
+        out.push(Bookmark { name, at: soppsted.geo.LatLon { lon: v.index(0)?.as_f64()?, lat: v.index(1)?.as_f64()? }, zoom: v.index(2)?.as_f64()? })
+    }
+    out
+}
+
+priv fn numbers(move list: std.json.Cursor) -> Vec<f64> fails { std.json.Bad } {
+    let out: Vec<f64> = []
+    while list.next_elem()? is .Some(x) { out.push(x.as_f64()?) }
+    out
+}
+
+priv fn parse_cells(w: std.json.Cursor) -> Cells fails { std.json.Bad, Invalid } {
+    let ids = numbers(w.field("id")?)?
+    let c = Cells { lat: numbers(w.field("lat")?)?, lon: numbers(w.field("lon")?)?, alt: numbers(w.field("alt")?)? }
+    if c.lat.len() != ids.len() || c.lon.len() != ids.len() || c.alt.len() != ids.len() { fail Invalid { what: "the weather cells have columns of different lengths" } }
+    // The grids are sorted by id and hold no ids of their own.
+    for i in 0..ids.len() {
+        if ids[i] != i.to_f64() { fail Invalid { what: "weather cell $i has id ${ids[i]}" } }
+    }
+    c
+}
+
+// ── The grids ────────────────────────────────────────────────────────────────
+
+/// The weather behind one day's multipliers.
+@derive(Copy, Eq, Show)
+pub struct Weather {
+    /// Rain and snowmelt over 14 days, mm.
+    pub rr_14d: f64
+    pub humus_14d: f64
+    pub root_28d: f64
+    pub tm_14d: f64
+    pub frost_14d: f64
+    /// Water in the snow on the ground, mm.
+    pub snow_swe: f64
+}
+
+/// "SCTG"
+const MAGIC: u32 = 0x4754_4353
+const VERSION: u32 = 1
+const HEADER: u64 = 24
+const WEATHER: u64 = 8
+const MULT_SCALE: f64 = 40.0
+
+priv fn count(bytes: [u8], at: u64) -> u64 { std.bytes.load_u32_le(bytes, at).to_u64() }
+
+priv fn weather_at(bytes: [u8], at: u64) -> Weather {
+    Weather {
+        rr_14d: std.bytes.load_i16_le(bytes, at).to_f64() / 10.0, humus_14d: bytes[at + 2].to_f64(), root_28d: bytes[at + 3].to_f64()
+        tm_14d: std.bytes.load_i16_le(bytes, at + 4).to_f64() / 10.0, frost_14d: bytes[at + 6].to_f64(), snow_swe: bytes[at + 7].to_f64() * 10.0
+    }
+}
+
+/// One season in every weather cell.
+pub struct Grid {
+    pub cells: u64
+    pub species: u64
+    pub days: u64
+    priv bytes: Vec<u8>
+}
+
+/// Checks the header against the length of the file, so that what reads the grid can index freely.
+pub fn parse_grid(bytes: [u8]) -> Grid fails { Invalid } {
+    if bytes.len() < HEADER { fail Invalid { what: "shorter than its header" } }
+    if std.bytes.load_u32_le(bytes, 0) != MAGIC { fail Invalid { what: "not a timing grid" } }
+    if std.bytes.load_u32_le(bytes, 4) != VERSION { fail Invalid { what: "unknown version" } }
+    let (cells, species, classes, days) = (count(bytes, 8), count(bytes, 12), count(bytes, 16), count(bytes, 20))
+    if classes != soppsted.CLASS_COUNT { fail Invalid { what: "$classes moisture classes" } }
+    // Bounds that keep the product below from overflowing.
+    if cells > 1_000_000 || species > 1_000 || days > 1_000 { fail Invalid { what: "an unlikely size" } }
+    if bytes.len() != HEADER + cells * days * (species * classes + WEATHER) { fail Invalid { what: "its length does not match its header" } }
+    let own: Vec<u8> = Vec.with_capacity(bytes.len())
+    own.push_bytes(bytes)
+    Grid { cells, species, days, bytes: own }
+}
+
+/// Whether the grid is the one the manifest describes.
+pub fn Grid.fits_run(g: Grid, c: Country, run: Run) -> bool {
+    g.cells == c.cells.len() && g.species == c.species.len() && g.days == c.run_dates(run).len()
+}
+
+/// How the season stands against a normal one, which is 1. 0 outside the grid.
+pub fn Grid.multiplier(g: Grid, cell: u64, species: u64, class: soppsted.MoistureClass, day: u64) -> f64 {
+    if cell >= g.cells || species >= g.species || day >= g.days { return 0.0 }
+    let row = (cell * g.species + species) * soppsted.CLASS_COUNT + class.index()
+    g.bytes[HEADER + row * g.days + day].to_f64() / MULT_SCALE
+}
+
+/// Nothing outside the grid.
+pub fn Grid.weather(g: Grid, cell: u64, day: u64) -> Option<Weather> {
+    if cell >= g.cells || day >= g.days { return .None }
+    .Some(weather_at(g.bytes, HEADER + g.cells * g.species * soppsted.CLASS_COUNT * g.days + (cell * g.days + day) * WEATHER))
+}
+
+/// One run in one cell: what a chart needs. Cheap enough to send as text.
+pub struct Cut {
+    pub cell: u64
+    pub run: Run
+    pub species: u64
+    pub days: u64
+    /// The cell's multipliers and then its weather, laid out as in the grid.
+    priv bytes: Vec<u8>
+}
+
+priv fn Grid.cell_bytes(g: Grid, cell: u64) -> Vec<u8> {
+    let curves = g.species * soppsted.CLASS_COUNT * g.days
+    let weather = g.days * WEATHER
+    let bytes: Vec<u8> = Vec.with_capacity(curves + weather)
+    let first = HEADER + cell * curves
+    bytes.push_bytes(g.bytes.view_of()[first..first + curves])
+    let second = HEADER + g.cells * curves + cell * weather
+    bytes.push_bytes(g.bytes.view_of()[second..second + weather])
+    bytes
+}
+
+pub fn Grid.cut(g: Grid, run: Run, cell: u64) -> Option<Cut> {
+    if cell >= g.cells { return .None }
+    .Some(Cut { cell, run, species: g.species, days: g.days, bytes: g.cell_bytes(cell) })
+}
+
+/// `run|cell=hex`, with more cells after a `;`: how the map script hands the island the cells it asked for.
+pub fn Cut.encode(s: Cut) -> str { "${s.run.key()}|${s.cell}=${std.enc.hex_str(s.bytes)}" }
+
+/// Nothing if any part of the text does not fit the manifest.
+pub fn decode_cuts(text: str, c: Country) -> Option<Vec<Cut>> {
+    let parts = text.split("|")
+    if parts.len() != 2 { return .None }
+    let .Some(run) = Run.from_key(parts[0]) else { return .None }
+    let (species, days) = (c.species.len(), c.run_dates(run).len())
+    let out: Vec<Cut> = []
+    if parts[1].is_empty() { return .Some(out) }
+    for entry in parts[1].split(";") {
+        let f = entry.split("=")
+        if f.len() != 2 { return .None }
+        let read = try { (std.num.parse_u64(f[0])?, std.enc.hex_decode_vec(f[1])?) } catch {
+            std.Malformed { .. } => return .None
+            std.Overflow { .. } => return .None
+        }
+        let (cell, bytes) = move read
+        if days == 0 || bytes.len() != days * (species * soppsted.CLASS_COUNT + WEATHER) { return .None }
+        out.push(Cut { cell, run, species, days, bytes })
+    }
+    .Some(out)
+}
+
+priv fn cut_at(bytes: [u8], days: u64, species: u64, class: soppsted.MoistureClass, day: u64) -> f64 {
+    bytes[(species * soppsted.CLASS_COUNT + class.index()) * days + day].to_f64() / MULT_SCALE
+}
+
+pub fn Cut.at(s: Cut, species: u64, class: soppsted.MoistureClass, day: u64) -> f64 {
+    if species >= s.species || day >= s.days { 0.0 } else { cut_at(s.bytes, s.days, species, class, day) }
+}
+
+pub fn Cut.weather(s: Cut, day: u64) -> Option<Weather> {
+    if day >= s.days { return .None }
+    .Some(weather_at(s.bytes, s.species * soppsted.CLASS_COUNT * s.days + day * WEATHER))
+}

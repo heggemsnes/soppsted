@@ -1,0 +1,32 @@
+namespace soppsted.diary
+
+priv fn trip(id: u64, amount: Option<Amount>) -> Visit fails { std.Malformed } {
+    Visit {
+        id, date: std.time.parse_date("2026-09-19")?, species: "kantarell", amount, at: soppsted.geo.LatLon { lat: 60.012345, lon: 10.7 }
+        opinion: Opinion { habitat: .Some(94.0), index: .Some(1.8) }, name: "Lia\tbak hytta", note: "Under gran.\nTa med kurv"
+    }
+}
+
+test "a trip survives a round trip, with what the model said" {
+    let book = Book.empty()
+    assert book.next_id() == 1
+    book.visits.push(trip(1, .Some(.Plenty))?)
+    book.visits.push(trip(2, .None)?)
+    book.visits[1].opinion = Opinion { habitat: .None, index: .None }
+    let .Some(back) = decode_book(encode_book(book)) else { assert false; return }
+    let v = back.visits[0]
+    assert v.amount == .Some(.Plenty) && v.name == "Lia bak hytta" && v.note == "Under gran. Ta med kurv"
+    assert std.time.format_date(v.date) == "2026-09-19" && std.f64.abs(v.at.lat - 60.012345) < 1e-7
+    assert v.opinion == Opinion { habitat: .Some(94.0), index: .Some(1.8) }
+    assert back.visits[1].amount is .None && back.visits[1].opinion == Opinion { habitat: .None, index: .None }
+}
+
+test "a damaged diary is refused as a whole" {
+    let book = Book.empty()
+    book.visits.push(trip(1, .Some(.Few))?)
+    let text = encode_book(book)
+    assert decode_book(text) is .Some(_) && decode_book("$text\n") is .Some(_)
+    for bad in ["", "noe annet", "$text\n8\tkantarell", "$text\ntur\t2", text.replace("2026-09-19", "2026-02-30"), text.replace("kantarell\t1", "kantarell\t4"), text.replace("60.012345", "nord")] {
+        assert decode_book(bad) is .None
+    }
+}

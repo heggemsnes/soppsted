@@ -1,0 +1,142 @@
+/// The private diary: a list of trips, kept as text in the visitor's own browser.
+namespace soppsted.diary
+
+/// How much was found.
+@derive(Copy, Eq, Show)
+pub enum Amount { Few, Good, Plenty }
+
+pub const ALL_AMOUNTS: [Amount; 3] = [Amount.Few, Amount.Good, Amount.Plenty]
+
+pub fn Amount.label(a: Amount) -> str {
+    match a {
+        .Few => "Enkelte"
+        .Good => "Godt"
+        .Plenty => "Rikelig"
+    }
+}
+
+/// What the model said about the place on the day of the trip, when the trip was saved.
+@derive(Copy, Eq, Show)
+pub struct Opinion {
+    /// Habitat percentile, 0..100. Nothing where the map does not know.
+    pub habitat: Option<f64>
+    /// Fruiting multiplier.
+    pub index: Option<f64>
+}
+
+/// One trip for one species.
+pub struct Visit {
+    pub id: u64
+    pub date: std.time.Date
+    pub species: str
+    /// Nothing after a trip without a find.
+    pub amount: Option<Amount>
+    pub at: soppsted.geo.LatLon
+    pub opinion: Opinion
+    pub name: str
+    pub note: str
+}
+
+pub struct Book {
+    /// In the order they were saved.
+    pub visits: Vec<Visit>
+}
+
+pub fn Book.empty() -> Book { Book { visits: [] } }
+
+pub fn Book.len(b: Book) -> u64 { b.visits.len() }
+
+/// Larger than every id in use.
+pub fn Book.next_id(b: Book) -> u64 {
+    let next: u64 = 1
+    for v in b.visits { next = std.num.max(next, v.id + 1) }
+    next
+}
+
+const BOOK_HEADER: str = "soppsted-dagbok 2"
+/// Starts the line of a trip.
+const TRIP: str = "tur"
+const NOTE_LENGTH: u64 = 240
+
+/// Tabs and newlines separate fields, so they become spaces.
+pub fn clean_note(raw: str) -> str { clean_text(raw, NOTE_LENGTH) }
+
+pub fn encode_book(b: Book) -> str {
+    let out = BOOK_HEADER.clone()
+    for v in b.visits {
+        let amount = match v.amount { .Some(a) => amount_code(a), .None => "0" }
+        let lat = std.text.fmt_f64_fixed(v.at.lat, 6)
+        let lon = std.text.fmt_f64_fixed(v.at.lon, 6)
+        out.push("\n$TRIP\t${v.id}\t${std.time.format_date(v.date)}\t${v.species}\t$amount\t$lat\t$lon\t${optional(v.opinion.habitat, 0)}\t${optional(v.opinion.index, 3)}\t${clean_name(v.name)}\t${clean_note(v.note)}")
+    }
+    out
+}
+
+priv fn amount_code(a: Amount) -> str {
+    match a {
+        .Few => "1"
+        .Good => "2"
+        .Plenty => "3"
+    }
+}
+
+priv fn optional(x: Option<f64>, decimals: u64) -> str {
+    match x { .Some(v) => std.text.fmt_f64_fixed(v, decimals), .None => "" }
+}
+
+/// `.None` when the text is not a diary or any row is damaged. The caller must
+/// then leave the stored text alone rather than overwrite someone's notes.
+pub fn decode_book(text: str) -> Option<Book> {
+    let lines = text.split("\n")
+    if lines[0] != BOOK_HEADER { return .None }
+    let out = Book.empty()
+    for i in 1..lines.len() {
+        if lines[i].is_empty() { continue }
+        if !lines[i].starts_with("$TRIP\t") { return .None }
+        let .Some(v) = move decode_visit(lines[i]) else { return .None }
+        out.visits.push(v)
+    }
+    .Some(out)
+}
+
+priv fn read_optional(field: str) -> Option<f64> fails { std.Malformed } {
+    if field.is_empty() { return .None }
+    let x = std.num.parse_f64(field)?
+    if !std.f64.is_finite(x) { return .None }
+    .Some(x)
+}
+
+priv fn decode_visit(line: str) -> Option<Visit> {
+    let f = line.split("\t")
+    if f.len() != 11 || !soppsted.is_slug(f[3]) { return .None }
+    let amount: Option<Amount> = match f[4] {
+        "0" => .None
+        "1" => .Some(.Few)
+        "2" => .Some(.Good)
+        "3" => .Some(.Plenty)
+        _ => return .None
+    }
+    let parsed = try {
+        Visit {
+            id: std.num.parse_u64(f[1])?, date: std.time.parse_date(f[2])?, species: f[3].clone(), amount
+            at: soppsted.geo.LatLon { lat: std.num.parse_f64(f[5])?, lon: std.num.parse_f64(f[6])? }
+            opinion: Opinion { habitat: read_optional(f[7])?, index: read_optional(f[8])? }
+            name: f[9].clone(), note: f[10].clone()
+        }
+    } catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    .Some(move parsed)
+}
+
+/// Tabs and newlines separate fields, so they become spaces in names. Capped at 60 characters.
+pub fn clean_name(raw: str) -> str { clean_text(raw, 60) }
+
+priv fn clean_text(raw: str, length: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in raw.trim().chars() {
+        if n == length { break }
+        if c < 32 { out.push(" ") } else { std.text.push_scalar(mut out, c) }
+        n += 1
+    }
+    out
+}

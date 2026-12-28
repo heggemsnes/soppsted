@@ -1,0 +1,84 @@
+/// Lets `verify.test.mjs` run the shared domain as WebAssembly, against the formulas the map draws and filters
+/// with in JavaScript.
+namespace sopp_probe
+
+/// The colour of one cell as `0xAABBGGRR`, the way a canvas stores a pixel.
+@export("probe_heat")
+pub fn probe_heat(habitat: u32, multiplier: f64) -> u32 {
+    let c = soppsted.heatmap.ramp(soppsted.heatmap.score(habitat.to_u8(), multiplier))
+    c.r.to_u32() | (c.g.to_u32() << 8) | (c.b.to_u32() << 16) | (c.a.to_u32() << 24)
+}
+
+/// Whether a filter lets a cell through. `choice` picks the filter: tier (0..3), relative, clearcut,
+/// trail (0, 300 or 600 m), moisture (0 is all) and forest, as mixed digits. `cell` holds habitat,
+/// class, broadleaf and the forest flag in its bytes, and `trees` a pixel of the SR16 archive.
+@export("probe_admits")
+pub fn probe_admits(choice: u32, cell: u32, trail: u32, trees: u32) -> u32 {
+    let facts = soppsted.filter.Facts {
+        habitat: (cell & 255).to_u8(), class: ((cell >> 8) & 255).to_u8(), broadleaf: ((cell >> 16) & 255).to_u8(),
+        flag: (cell >> 24).to_u8(), trail: (trail & 255).to_u8(),
+        pine: (trees & 255).to_u8(), deciduous: ((trees >> 8) & 255).to_u8(), spruce: ((trees >> 16) & 255).to_u8(), mapped: trees >> 24 != 0,
+    }
+    if filter_of(choice).rule(PROBE_FLOORS).admits(facts) { 1 } else { 0 }
+}
+
+/// Number `i` of the same filter as the map script gets it.
+@export("probe_rule")
+pub fn probe_rule(choice: u32, i: u32) -> f64 {
+    let parts = filter_of(choice).encode(PROBE_FLOORS).split(",")
+    std.num.parse_f64(parts[i.to_u64()]) ?? std.f64.NAN
+}
+
+/// Number `i` of `Filter.encode_for_view`, which knows nothing about the forest in view.
+@export("probe_view_rule")
+pub fn probe_view_rule(choice: u32, i: u32) -> f64 {
+    let parts = filter_of(choice).encode_for_view().split(",")
+    std.num.parse_f64(parts[i.to_u64()]) ?? std.f64.NAN
+}
+
+const PROBE_FLOORS: [u8; 3] = [120, 200, 221]
+
+priv fn filter_of(choice: u32) -> soppsted.filter.Filter {
+    let c = choice.to_u64()
+    let moisture = c / 48 % 5
+    soppsted.filter.Filter {
+        tier: soppsted.filter.ALL_TIERS[c % 4],
+        regional_relative: c / 4 % 2 == 1,
+        hide_clearcut: c / 8 % 2 == 1,
+        max_trail_m: c / 16 % 3 * 300,
+        moisture: if moisture == 0 { .None } else { .Some(soppsted.MoistureClass.from_index(moisture - 1)) },
+        forest: soppsted.filter.ALL_FORESTS[c / 240 % 5],
+    }
+}
+
+/// Weather cells around a point, from the national manifest: the closest one (`k` is 0), or weight
+/// `k - 1` of the blend. -1 if the manifest is refused.
+@export("probe_cells")
+pub fn probe_cells(manifest: [u8], lat: f64, lon: f64, k: u32) -> f64 {
+    let country = try { soppsted.national.parse_complete(std.text.from_utf8_lossy(manifest))? } catch {
+        std.json.Bad { .. } => return -1.0
+        soppsted.national.Invalid { .. } => return -1.0
+    }
+    if k == 0 { return soppsted.national.nearest_cell(country.cells, lat, lon).to_f64() }
+    let shares = soppsted.national.blend(country.cells, lat, lon)
+    let i = (k - 1).to_u64()
+    // The cell and its weight in one number; the weight is below 1 except where it stands alone.
+    if i < shares.len() { shares[i].cell.to_f64() * 2.0 + shares[i].weight } else { -1.0 }
+}
+
+/// The multiplier in one weather cell on one day, or -1 if the grid is refused.
+@export("probe_grid")
+pub fn probe_grid(grid: [u8], cell: u32, species: u32, class: u32, day: u32) -> f64 {
+    let g = try { soppsted.national.parse_grid(grid)? } catch { soppsted.national.Invalid { .. } => return -1.0 }
+    g.multiplier(cell.to_u64(), species.to_u64(), soppsted.MoistureClass.from_index(class.to_u64()), day.to_u64())
+}
+
+/// Build entry. Touches every export so the linker keeps them.
+@export("probe_root")
+pub fn root(flag: u32) -> f64 {
+    if flag == 0 { return 0.0 }
+    let empty: [u8; 1] = ['0']
+    probe_heat(flag, 1.0).to_f64()
+        + probe_admits(flag, flag, flag, flag).to_f64() + probe_rule(flag, 0)
+        + probe_view_rule(flag, 0) + probe_cells(empty, 60.0, 10.0, 0) + probe_grid(empty, 0, 0, 0, 0)
+}

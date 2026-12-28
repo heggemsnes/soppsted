@@ -1,0 +1,46 @@
+/// The fused score `H(cell) × T[moisture class](day)` and its colour ramp. The map script draws with the same
+/// formulas in JavaScript, and `verify.test.mjs` checks that the two agree.
+namespace soppsted.heatmap
+
+/// Scores below this stay clear, so weak forest and the winter leave the map alone.
+pub const CUTOFF: f64 = 0.22
+
+@derive(Copy, Eq)
+pub struct Rgba { pub r: u8, pub g: u8, pub b: u8, pub a: u8 }
+
+/// Habitat and season fused to 0..1, the same formula as in `js/tiles.js`. The season saturates
+/// softly: a normal week shows the good forest, and even at five times normal only the best
+/// tenth of it reaches full strength. Zero in winter, whatever the habitat.
+pub fn score(habitat: u8, multiplier: f64) -> f64 { std.f64.clamp(worth(habitat) * ripeness(multiplier), 0.0, 1.0) }
+
+/// What a habitat gives at best, before the season.
+pub fn worth(habitat: u8) -> f64 { std.f64.pow(habitat.to_f64() / 255.0, 1.35) * 1.12 }
+
+/// How far along the season is, 0..1.
+pub fn ripeness(multiplier: f64) -> f64 { 1.0 - std.f64.exp(-0.95 * std.f64.max(0.0, multiplier)) }
+
+priv fn mix(a: f64, b: f64, t: f64) -> u8 { std.f64.floor(a + (b - a) * t + 0.5).to_u8() }
+
+/// Yellow, orange, red. Alpha 0 below the cutoff, so weak forest stays clean.
+pub fn ramp(s: f64) -> Rgba {
+    if s < CUTOFF { return Rgba { r: 0, g: 0, b: 0, a: 0 } }
+    let t = std.f64.min(1.0, (s - CUTOFF) / (1.0 - CUTOFF))
+    let a = mix(0.0, 255.0, 0.32 + 0.56 * t)
+    if t < 0.5 {
+        let k = t * 2.0
+        Rgba { r: mix(234.0, 249.0, k), g: mix(179.0, 115.0, k), b: mix(8.0, 22.0, k), a }
+    } else {
+        let k = (t - 0.5) * 2.0
+        Rgba { r: mix(249.0, 220.0, k), g: mix(115.0, 38.0, k), b: mix(22.0, 38.0, k), a }
+    }
+}
+
+/// The trail raster stops counting here.
+pub const TRAIL_FAR_M: u64 = 2550
+
+/// "~120 m", for the way from a trail.
+pub fn trail_label(metres: u64) -> str {
+    if metres >= TRAIL_FAR_M { return "> 2,5 km" }
+    if metres == 0 { return "ved stien" }
+    if metres < 1000 { "~$metres m" } else { "~${soppsted.text.number(metres.to_f64() / 1000.0, 1)} km" }
+}

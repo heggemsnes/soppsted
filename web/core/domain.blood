@@ -1,0 +1,109 @@
+/// The vocabulary shared by every module: species, moisture classes and timelines. Slugs are the keys used in
+/// `norway_manifest.json`, which `src/soppsted/national_timing_export.py` writes.
+namespace soppsted
+
+/// One target species, as the manifest describes it. Everything indexed by species uses the
+/// position in that list: species `i` lives in channel `i % 4` of `hab_group{i / 4}.pmtiles`.
+@derive(std.Json)
+pub struct Species {
+    pub slug: str
+    pub name: str
+    pub scientific: str
+    /// Probability of spotting fruitbodies that are there.
+    pub detectability: f64
+    pub season_start_doy: u32
+    pub season_end_doy: u32
+}
+
+/// The name inside a sentence.
+pub fn Species.name_lower(s: Species) -> str { soppsted.text.lower_first(s.name) }
+
+/// Slugs end up in file formats and attributes that use tab, `|` and `,` as separators.
+pub fn is_slug(s: str) -> bool {
+    if s.is_empty() || s.len() > 64 { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+        if !ok { return false }
+    }
+    true
+}
+
+pub fn find_species(all: Vec<Species>, slug: str) -> Option<u64> {
+    for i in 0..all.len() {
+        if all[i].slug == slug { return .Some(i) }
+    }
+    .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Season { Autumn2024, Autumn2025, Live }
+
+pub const ALL_SEASONS: [Season; 3] = [Season.Autumn2024, Season.Autumn2025, Season.Live]
+
+pub fn Season.slug(s: Season) -> str {
+    match s {
+        .Autumn2024 => "autumn_2024"
+        .Autumn2025 => "autumn_2025"
+        .Live => "live_9d"
+    }
+}
+
+pub fn Season.index(s: Season) -> u64 {
+    match s {
+        .Autumn2024 => 0
+        .Autumn2025 => 1
+        .Live => 2
+    }
+}
+
+pub fn Season.from_slug(slug: str) -> Option<Season> {
+    for s in ALL_SEASONS {
+        if s.slug() == slug { return .Some(s) }
+    }
+    .None
+}
+
+/// How fast a forest cell dries out, which picks its fruiting curve.
+@derive(Copy, Eq, Show)
+pub enum MoistureClass { DryRidge, MesicSlope, MoistHollow, WetSeep }
+
+pub const CLASS_COUNT: u64 = 4
+
+/// Codes match the red channel of `site_meta.pmtiles`; those above 3 clamp to the wettest class.
+pub fn MoistureClass.from_index(i: u64) -> MoistureClass {
+    match i {
+        0 => .DryRidge
+        1 => .MesicSlope
+        2 => .MoistHollow
+        _ => .WetSeep
+    }
+}
+
+pub fn MoistureClass.index(m: MoistureClass) -> u64 {
+    match m {
+        .DryRidge => 0
+        .MesicSlope => 1
+        .MoistHollow => 2
+        .WetSeep => 3
+    }
+}
+
+pub fn MoistureClass.label(m: MoistureClass) -> str {
+    match m {
+        .DryRidge => "Tørr rygg"
+        .MesicSlope => "Frisk skogbunn"
+        .MoistHollow => "Fuktig søkk"
+        .WetSeep => "Vått sig"
+    }
+}
+
+/// The label with what usually makes the ground that way.
+pub fn MoistureClass.long_label(m: MoistureClass) -> str {
+    match m {
+        .DryRidge => "Tørr rygg, solrik"
+        .MesicSlope => "Frisk skogbunn"
+        .MoistHollow => "Fuktig søkk, skygge"
+        .WetSeep => "Vått sig, myrkant"
+    }
+}

@@ -1,0 +1,123 @@
+/// Builds the site: `sopp-site [out_dir] [origin]`, run from `web/`.
+namespace sopp_site
+
+pub const REPORT_FILE: str = "public/data/backtest_report_v2.json"
+pub const MANIFEST_FILE: str = "public/data/norway_manifest.json"
+/// Only needed here, to put the first place and season into the page. The year is `sopp_island.START_YEAR`.
+pub const TIMING_FILE: str = "content/timing_2026.bin"
+pub const STYLES_FILE: str = "site/styles.css"
+pub const WASM_FILE: str = "target/soppsted.wasm"
+pub const RUNTIME_FILE: str = "vendor/blood-web/js/blood-dom.min.js"
+
+/// An input file is missing or does not have the expected content.
+@derive(Show)
+pub struct BadInput {
+    pub path: str
+    pub detail: str
+}
+
+priv fn bad_input(path: str, detail: str) -> BadInput {
+    BadInput { path: path.clone(), detail: detail.clone() }
+}
+
+priv fn read_input(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, BadInput } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => fail bad_input(path, "not valid UTF-8")
+        _ => ?
+    }
+}
+
+/// Our own data: the manifest, the weather, the forest and the trails.
+const DATA_HOST: str = "https://data.soppsted.com"
+/// Kartverket's place names. Contacted when something is typed in the search field.
+const SEARCH_HOST: str = "https://ws.geonorge.no"
+/// Topographic map, street map, aerial photos with labels, and terrain heights. MapLibre fetches tiles with
+/// `fetch`, so they need `connect-src` as well as `img-src`. Esri's sharp photos redirect to
+/// `wayback`. Norge i bilder is only contacted with the visitor's own key.
+const TILE_HOSTS: str = "https://cache.kartverket.no https://tiles.openfreemap.org https://server.arcgisonline.com https://clarity.maptiles.arcgis.com https://wayback.maptiles.arcgis.com https://s3.amazonaws.com https://tilecache.norgeibilder.no"
+const CSP: str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; child-src blob:; img-src 'self' data: blob: $DATA_HOST $TILE_HOSTS; connect-src 'self' $DATA_HOST $SEARCH_HOST $TILE_HOSTS; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+/// Cloudflare/Netlify `_headers`. Written here instead of by the framework so that `/*` stays one
+/// rule. Inline styles are allowed because the island sets meter widths through `style`.
+pub fn headers_file() -> str {
+    let all = "/*\n  Content-Security-Policy: $CSP\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  Permissions-Policy: geolocation=(self), camera=(), microphone=()\n"
+    // Everything here has a hash of its content in its name. The pages do not, so they keep the `max-age=0`
+    // that Cloudflare gives a file without a rule.
+    let assets = "/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n"
+    // A new font gets a new name.
+    let fonts = "/fonts/*\n  Cache-Control: public, max-age=31536000, immutable\n"
+    "$all\n$assets\n$fonts\n/*.wasm\n  Content-Type: application/wasm\n"
+}
+
+pub fn build_site(out_dir: str, origin: str) -> web_build.BuildReport needs { std.sys.Fs } fails { std.sys.IoError, BadInput } {
+    let needed: [str; 6] = [REPORT_FILE, MANIFEST_FILE, TIMING_FILE, STYLES_FILE, WASM_FILE, RUNTIME_FILE]
+    for path in needed {
+        if !std.sys.Fs.exists(path)? { fail bad_input(path, "missing, run web/scripts/build.sh") }
+    }
+    let manifest = read_input(MANIFEST_FILE)?
+    let country = soppsted.national.parse_complete(manifest) catch {
+        std.json.Bad { expected, .. } => fail bad_input(MANIFEST_FILE, "expected $expected")
+        soppsted.national.Invalid { what } => fail bad_input(MANIFEST_FILE, what)
+    }
+    // The content policy would stop the page from fetching from anywhere else.
+    if country.base_url != DATA_HOST { fail bad_input(MANIFEST_FILE, "base_url is ${country.base_url}, not $DATA_HOST") }
+    let timing = std.sys.Fs.read(TIMING_FILE)?
+    let grid = soppsted.national.parse_grid(timing) catch {
+        soppsted.national.Invalid { what } => fail bad_input(TIMING_FILE, what)
+    }
+    if !grid.fits_run(country, .Year(sopp_island.START_YEAR)) { fail bad_input(TIMING_FILE, "does not fit the manifest") }
+    let report_text = read_input(REPORT_FILE)?
+    let report = Report.parse(report_text, country.species) catch {
+        std.json.Bad { expected, .. } => fail bad_input(REPORT_FILE, "expected $expected")
+    }
+    // Only the place and season shown first, so the page paints real numbers before anything is fetched.
+    let .Some(seed) = sopp_island.seed(country, grid) else {
+        fail bad_input(MANIFEST_FILE, "no bookmark called ${sopp_island.START}")
+    }
+
+    let site = web_build.Site.new(out_dir)
+    site.origin = origin.clone()
+    site.public_dir = "public"
+    site.runtime_file = RUNTIME_FILE.clone()
+    // The generated `_headers` would overwrite ours.
+    site.emit_cf_headers = false
+    site.add_raw("_headers", headers_file())
+
+    let scripts = Scripts.new()
+    let links = Links {
+        css: site.add_asset("styles.css", STYLES_FILE)?,
+        wasm: site.add_asset("soppsted.wasm", WASM_FILE)?,
+        map_css: site.add_asset("maplibre-gl.css", "$SCRIPT_DIR/vendor/maplibre-gl.css")?,
+        panel: scripts.publish(mut site, "panel.js")?,
+        bridge: scripts.publish(mut site, "map-bridge.js")?,
+        share_image: "$origin/og-image.png",
+    }
+    site.add_page("/", home_page(links, country, seed, site.canonical("/")))
+    site.add_page("/metode/", method_page(links, report, country.species.len(), country.cells.len(), site.canonical("/metode/")))
+    site.add_page("/personvern/", privacy_page(links, country.cells.len(), site.canonical("/personvern/")))
+    site.add_page("/404.html", not_found_page(links))
+    site.build()?
+}
+
+priv fn run() -> () needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, BadInput } {
+    let args = std.os.args()
+    let out_dir = if args.len() > 0 { args[0].clone() } else { "dist" }
+    let origin = if args.len() > 1 { args[1].clone() } else { "https://soppsted.com" }
+    let report = build_site(out_dir, origin)?
+    std.sys.Stdio.write_out(report.format_table())?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { run()?; 0u8 } catch {
+            BadInput { path, detail } => {
+                std.sys.Stdio.eprintln("site build failed: $path: $detail")
+                1u8
+            }
+            std.sys.IoError { kind, path, .. } => {
+                std.sys.Stdio.eprintln("site build failed: $path: $kind")
+                1u8
+            }
+        }
+    }
+}
