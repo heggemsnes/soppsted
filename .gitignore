@@ -8,12 +8,13 @@ __pycache__/
 # Downloaded sources, caches and trained models. All of it can be made again.
 data/
 
-# Generated maps. Only the three small JSON files are kept.
+# Generated maps. Only the small JSON files the website and the docs read are kept.
 outputs/*
 !outputs/norway/
 outputs/norway/*
 !outputs/norway/norway_manifest.json
 !outputs/norway/backtest_report_v2.json
+!outputs/norway/backtest_report_v3.json
 !outputs/norway/trails_stats.json
 
 # The website: build output, and what web/scripts/sync-data.sh puts in place

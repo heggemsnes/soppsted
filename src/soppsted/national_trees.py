@@ -21,7 +21,6 @@ import os
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 
 import argparse
-import io
 import tempfile
 import time
 from collections.abc import Callable
@@ -32,15 +31,14 @@ from pathlib import Path
 import mercantile
 import numpy as np
 import rasterio
-from PIL import Image
-from pmtiles.reader import MmapSource, Reader, all_tiles
 from rasterio.windows import Window
 
 from soppsted import national_tiles as nt
 from soppsted.config import RAW_DIR
 from soppsted.ingest.sr16 import ensure_county_layers
+from soppsted.national_tiles import tile_ids
 
-META_PATH = nt.OUT_DIR / "site_meta.pmtiles"
+META_PATH = nt.META_PATH
 TREES_PATH = nt.OUT_DIR / f"{nt.TREE_ARCHIVE}.pmtiles"
 
 SPECIES_LAYER = "SRRTRESLAG"
@@ -51,36 +49,6 @@ CHANNEL_CLASSES = (PINE, BROADLEAF, SPRUCE)  # R, G, B
 REACH = 2  # SR16 pixels to each side of the centre: 5 x 5, or 80 m
 
 ReadClasses = Callable[[int, int, int, int], np.ndarray]
-
-
-# --- site_meta ----------------------------------------------------------------------------------
-
-
-def tile_ids(path: Path) -> set[tuple[int, int, int]]:
-    with path.open("rb") as f:
-        return {zxy for zxy, _ in all_tiles(MmapSource(f))}
-
-
-def meta_blocks() -> list[mercantile.Tile]:
-    """The z8 blocks with forest."""
-    shift = nt.MAX_ZOOM - nt.BLOCK_ZOOM
-    keys = {(x >> shift, y >> shift) for z, x, y in tile_ids(META_PATH) if z == nt.MAX_ZOOM}
-    return [mercantile.Tile(x, y, nt.BLOCK_ZOOM) for x, y in sorted(keys)]
-
-
-def meta_block(tile: mercantile.Tile) -> np.ndarray:
-    """The z11 pixels of `site_meta` in one block."""
-    per_side = nt.SIDE // nt.TILE
-    out = np.zeros((nt.SIDE, nt.SIDE, 4), dtype=np.uint8)
-    with META_PATH.open("rb") as f:
-        reader = Reader(MmapSource(f))
-        for ty in range(per_side):
-            for tx in range(per_side):
-                data = reader.get(nt.MAX_ZOOM, tile.x * per_side + tx, tile.y * per_side + ty)
-                if data is not None:
-                    at = (slice(ty * nt.TILE, (ty + 1) * nt.TILE), slice(tx * nt.TILE, (tx + 1) * nt.TILE))
-                    out[at] = np.array(Image.open(io.BytesIO(data)))
-    return out
 
 
 # --- SR16 ---------------------------------------------------------------------------------------
@@ -136,7 +104,7 @@ def species_counts(x: np.ndarray, y: np.ndarray, read: ReadClasses = read_sr16) 
 
 def build_block(tile: mercantile.Tile, out_dir: Path) -> tuple[int, int]:
     """Save the tiles of one block. Returns (forest pixels, those that SR16 covers)."""
-    forest = meta_block(tile)[..., 3] > 0
+    forest = nt.archive_block(META_PATH, tile)[..., 3] > 0
     mx, my = nt.block_pixel_centres(tile)
     r, c = np.nonzero(forest)
     x, y = nt._FROM_MERC.transform(mx[c], my[r])
@@ -147,7 +115,7 @@ def build_block(tile: mercantile.Tile, out_dir: Path) -> tuple[int, int]:
 
 
 def build(workers: int) -> None:
-    blocks, started = meta_blocks(), time.time()
+    blocks, started = nt.published_blocks(), time.time()
     print(f"[trees] SR16 species in {sum(p.stat().st_size for p in county_files()) / 1e6:.0f} MB from {len(COUNTIES)} counties", flush=True)
     forest = covered = 0
     with tempfile.TemporaryDirectory(prefix="sr16_trees_") as tmp:

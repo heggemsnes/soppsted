@@ -4,15 +4,19 @@ Every source is written into one national grid per layer (`GRID_DIR/<layer>.npy`
 by chunk. A finished chunk leaves a marker in `GRID_DIR/done/`, so an interrupted run continues where it was.
 0 always means "no data"; see `LAYERS` for how each value is stored.
 
-| Stage   | Source                                                             | Depends on   |
-| ------- | ------------------------------------------------------------------ | ------------ |
-| geo     | NGU Kalkinnhold N250 and Løsmasser. Also the land mask              | -            |
-| dtm     | Kartverket NHM DTM (WCS)                                           | geo          |
-| forest  | Miljødirektoratet Naturskog + NIBIO SR16 tree species (WMS)        | geo          |
-| dtwcov  | NIBIO: where the depth-to-water map exists (WMS)                   | geo          |
-| dtw     | NIBIO 1 m LiDAR depth-to-water classes (WMS at 6.25 m)             | forest       |
-| twi     | Topographic wetness index from the DTM, to rank ground deeper than 1 m | dtm      |
-| aef     | AlphaEarth 2024 embeddings at 40 m, in their own UTM tiles         | forest       |
+| Stage     | Source                                                                 | Depends on |
+| --------- | ---------------------------------------------------------------------- | ---------- |
+| geo       | NGU Kalkinnhold N250 and Løsmasser. Also the land mask                  | -          |
+| dtm       | Kartverket NHM DTM (WCS)                                               | -          |
+| forest    | The forest of the published `site_meta.pmtiles`, no download            | -          |
+| naturskog | Miljødirektoratet Naturskog                                            | -          |
+| dtwcov    | NIBIO: where the depth-to-water map exists (WMS)                       | -          |
+| dtw       | NIBIO 1 m LiDAR depth-to-water classes (WMS at 6.25 m)                 | forest     |
+| twi       | Topographic wetness index from the DTM, to rank ground deeper than 1 m | dtm        |
+| aef       | AlphaEarth 2024 embeddings at 40 m, in their own UTM tiles             | forest     |
+
+The forest is no longer defined here: `site_meta.pmtiles` is, and only its pixels are scored. NIBIO SR16 is not a
+layer either. `sr16_stats.py` reads it at its own 16 m from the county files.
 
     python -m soppsted.ingest.national_grid40 <stage> [<stage> ...]
 """
@@ -83,14 +87,12 @@ LAYERS: dict[str, str] = {
     "ns_prob": "uint8",      # naturskog probability 0-100, + 1
     "ns_pre1940": "uint8",   # value + 1
     "ns_hogst": "uint8",     # clearcut year - 1979
-    "sr16": "uint8",         # 1 spruce, 2 pine, 3 deciduous
+    "forest": "uint8",       # 1 = nearest cell to at least one forest pixel in the published tiles
     "dtw_covered": "uint8",  # 1 = inside NIBIO's depth-to-water map
     "dtw_class": "uint8",    # 1 + index into DTW_CLASS_CM; DTW_DEEP = deeper than 1 m
     "twi": "float32",
 }
 
-NIBIO_WMS = "https://wms.nibio.no/cgi-bin"
-SR16_COLOURS = {(82, 176, 56): 1, (205, 170, 101): 2, (255, 220, 130): 3}
 DTW_COLOURS = ((0, 0, 128), (0, 0, 255), (30, 144, 255), (0, 191, 255), (135, 206, 250))
 DTW_CLASS_CM = (0.0, 12.0, 37.0, 62.0, 87.0)  # midpoints of NIBIO's classes: water, 0-25, 25-50, 50-75, 75-100
 DTW_DEEP = 6
@@ -215,8 +217,8 @@ def land_chunks(size: int = CHUNK_M) -> list[tuple[int, int]]:
 
 
 def forest_mask(win: tuple[slice, slice]) -> np.ndarray:
-    """Norwegian forest: Naturskog or SR16, the same definition as in the regional maps."""
-    return ((layer("ns_prob")[win] > 0) | (layer("sr16")[win] > 0)) & (layer("land")[win] == 1)
+    """The cells that the published forest pixels take their values from."""
+    return np.asarray(layer("forest")[win]) == 1
 
 
 def _run_stage(name: str, keys: Iterable[tuple], work: Callable, pool: Executor) -> None:
@@ -326,7 +328,7 @@ def _naturskog_codes(client: httpx.Client, service: str, box: tuple[int, int, in
     return arr.astype(np.int32)
 
 
-def _forest_chunk(x: int, y: int) -> None:
+def _naturskog_chunk(x: int, y: int) -> None:
     box = (x, y, x + CHUNK_M, y + CHUNK_M)
     win = window(*box)
     # source layer -> (our layer, pixel type, added to the value so that 0 is free for "no data")
@@ -337,8 +339,6 @@ def _forest_chunk(x: int, y: int) -> None:
             name, dtype, offset = targets[source]
             codes = _naturskog_codes(client, service, box, dtype)
             layer(name, writable=True)[win] = np.where((codes >= lo) & (codes <= hi), codes + offset, 0).astype(np.uint8)
-        rgba = _wms_rgba(client, f"{NIBIO_WMS}/sr16", "SRRTRESLAG", x, y, CHUNK_M, CHUNK_M // RES)
-    layer("sr16", writable=True)[win] = _colour_index(rgba, SR16_COLOURS.keys(), SR16_COLOURS.values())
 
 
 def _dtwcov_chunk(x: int, y: int) -> None:
@@ -464,9 +464,17 @@ def run(stage: str) -> None:
         touching = {(x, y) for x, y in around if XMIN <= x < XMAX and YMIN <= y < YMAX}
         _run_stage(stage, sorted(core) + sorted(touching - set(core)), _dtm_chunk, ThreadPoolExecutor(6))
     elif stage == "forest":
-        for name in ("ns_prob", "ns_pre1940", "ns_hogst", "sr16"):
+        from soppsted.national_tiles import (  # imports this module
+            mark_forest_cells,
+            published_blocks,
+        )
+
+        layer("forest", writable=True)
+        _run_stage(stage, [(t.x, t.y) for t in published_blocks()], mark_forest_cells, ProcessPoolExecutor(10))
+    elif stage == "naturskog":
+        for name in ("ns_prob", "ns_pre1940", "ns_hogst"):
             layer(name, writable=True)
-        _run_stage(stage, land_chunks(), _forest_chunk, ThreadPoolExecutor(6))
+        _run_stage(stage, land_chunks(), _naturskog_chunk, ThreadPoolExecutor(6))
     elif stage == "dtwcov":
         layer("dtw_covered", writable=True)
         _run_stage(stage, land_chunks(), _dtwcov_chunk, ThreadPoolExecutor(4))
@@ -486,7 +494,7 @@ def run(stage: str) -> None:
         raise ValueError(f"unknown stage {stage}")
 
 
-STAGES = ("geo", "dtm", "forest", "dtwcov", "dtw", "twi", "aef")
+STAGES = ("geo", "dtm", "forest", "naturskog", "dtwcov", "dtw", "twi", "aef")
 
 
 def main() -> None:

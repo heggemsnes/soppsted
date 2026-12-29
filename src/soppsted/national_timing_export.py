@@ -1,9 +1,14 @@
 """Fruiting multipliers for all 626 national weather cells, as compact binary grids for the website.
 
-Writes to `outputs/norway/`:
+The multipliers come from `timing_v3.multipliers`: 1.0 is an average day of the species' season in that cell. Hindcast
+and forecast are measured against the same climate normals, frozen over 2016-2025 and stored in the model bundle.
+Temperatures are those of the weather cell, with no correction for elevation.
+
+Writes to `outputs/norway/`, or to `--out-dir`:
 - `timing_autumn_2024.bin`, `timing_autumn_2025.bin`  1 July - 15 November, every 4th day (35 days)
 - `timing_2022.bin` .. `timing_2026.bin`               1 June - 30 November, every day (183 days)
 - `timing_live.bin`                                   today and the next 9 days, from NVE's own forecast
+- `weather_cell_normals.json`                         place and climate normals of every weather cell
 - `norway_manifest.json`                              species, tile archives, weather cells, dates and scales
 
 Binary format, little-endian, arrays in row-major order:
@@ -24,7 +29,7 @@ Binary format, little-endian, arrays in row-major order:
             u8  frost_14d  days below 0 degrees C the last 14 days
             u8  snow_dm  snow water equivalent, dm of snow at 100 kg/m3 (= mm / 10, so 1 unit is 10 mm of water)
 
-    python -m soppsted.national_timing_export [--live-only | --daily-only]
+    python -m soppsted.national_timing_export [--live-only | --daily-only] [--out-dir DIR]
 """
 
 from __future__ import annotations
@@ -35,6 +40,7 @@ import shutil
 import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 import httpx
@@ -48,42 +54,37 @@ from soppsted.config import (
     PROSPECTIVE_YEAR,
     TARGET_SPECIES,
 )
-from soppsted.hydrology import physiological_season_gate
+from soppsted.enrich_v3 import NORMALS_JSON_PATH, WEATHER_PATH
 from soppsted.ingest.weather_national import (
     GTS_BASE,
     _clean_gts_series,
     _compute_cell_features,
 )
-from soppsted.model_v2 import (
-    LAPSE_SOURCES,
-    SPECIES_TO_IDX,
-    TIMING_V2_FEATURES,
-    _logit,
-    load_v2_bundle,
+from soppsted.release_v3 import MODEL_VERSION, load_v3_bundle
+from soppsted.timing_v3 import (
+    MULT_SCALE,
+    N_CLASSES,
+    TIMING_WEATHER_COLUMNS,
+    multipliers,
 )
 
 OUT_DIR = OUTPUT_DIR / "norway"
 WEATHER_DIR = PROCESSED_DIR / "national" / "weather"
-WEATHER_FEATURES = WEATHER_DIR / f"nve_national_features_{DATA_START_YEAR - 1}_{PROSPECTIVE_YEAR}.parquet"
 WEATHER_RAW = WEATHER_DIR / f"nve_national_raw_{DATA_START_YEAR - 1}_{PROSPECTIVE_YEAR}.parquet"
 MANIFEST = OUT_DIR / "norway_manifest.json"
+TRAILS_ARCHIVE = "trails.pmtiles"
 BASE_URL = "https://data.soppsted.com"
 
 MAGIC = b"SCTG"
 FORMAT_VERSION = 1
-N_CLASSES = 4
-MULT_SCALE = 40.0
-MULT_MAX = 5.5  # the model's own ceiling, as in `timing_model.json`
 LIVE_DAYS = 10
 DAILY_YEARS = (2022, 2023, 2024, 2025, 2026)
 WEATHER_DTYPE = np.dtype([
     ("rr_14d_x10", "<i2"), ("humus_14d", "u1"), ("root_28d", "u1"),
     ("tm_14d_x10", "<i2"), ("frost_14d", "u1"), ("snow_dm", "u1"),
 ])
-WEATHER_COLUMNS = (
-    {"cell_id", "date", "doy", "snow_swe", "frost_days_14d", "tm_14d", "rr_14d", "humus_14d", "root_28d"}
-    | set(LAPSE_SOURCES.values())
-    | (set(TIMING_V2_FEATURES) - set(LAPSE_SOURCES) - {"species_idx", "moisture_class"})
+WEATHER_COLUMNS = sorted(
+    {"cell_id", "date", "rr_14d", "humus_14d", "root_28d", "tm_14d", "frost_days_14d", "snow_swe"} | set(TIMING_WEATHER_COLUMNS)
 )
 
 BOOKMARKS = {
@@ -103,25 +104,6 @@ BOOKMARKS = {
 
 
 # --- Scoring ------------------------------------------------------------------------------------
-
-
-def multipliers(bundle: dict, weather: pd.DataFrame) -> np.ndarray:
-    """Fruiting relative to normal, float [species][class][row of `weather`], before rounding."""
-    base = weather.copy()
-    # The grid is per weather cell, so temperatures are at the cell's own elevation
-    for lapse, source in LAPSE_SOURCES.items():
-        base[lapse] = base[source]
-    out = np.empty((len(TARGET_SPECIES), N_CLASSES, len(base)), dtype=np.float64)
-    for s, sp in enumerate(TARGET_SPECIES):
-        gate = physiological_season_gate(
-            base["tm_lapse_14d"].to_numpy(), base["frost_days_14d"].to_numpy(), base["snow_swe"].to_numpy(),
-            base["doy"].to_numpy(), sp.season_start_doy, sp.season_end_doy,
-        )
-        for mc in range(N_CLASSES):
-            x = base.assign(species_idx=SPECIES_TO_IDX[sp.slug], moisture_class=mc)[TIMING_V2_FEATURES]
-            logit = _logit(bundle["timing_model"].predict_proba(x)[:, 1])
-            out[s, mc] = np.clip(np.exp(logit - bundle["in_season_baselines"][sp.slug]) * gate, 0.0, MULT_MAX)
-    return out
 
 
 def encode_grid(mult: np.ndarray, weather: pd.DataFrame, n_cells: int, n_days: int) -> bytes:
@@ -162,12 +144,14 @@ def decode_grid(data: bytes) -> tuple[np.ndarray, np.ndarray]:
     return mult, np.frombuffer(data, WEATHER_DTYPE, offset=24 + n).reshape(cells, days)
 
 
-def write_grid(name: str, bundle: dict, weather: pd.DataFrame, dates: list[pd.Timestamp]) -> dict:
+def write_grid(name: str, bundle: dict, weather: pd.DataFrame, dates: list[pd.Timestamp], out_dir: Path = OUT_DIR) -> dict:
     """Score `weather` on `dates` for every cell. Returns the manifest entry."""
     rows = weather[weather["date"].isin(dates)].sort_values(["cell_id", "date"])
     n_cells = rows["cell_id"].nunique()
+    if not np.array_equal(rows["cell_id"].unique(), bundle["timing_cell_ids"]):
+        raise ValueError("the grid must hold every weather cell of the model, in its order")
     data = encode_grid(multipliers(bundle, rows), rows, n_cells, len(dates))
-    path = OUT_DIR / f"{name}.bin"
+    path = out_dir / f"{name}.bin"
     tmp = path.with_suffix(".part")
     tmp.write_bytes(data)
     tmp.replace(path)
@@ -177,14 +161,14 @@ def write_grid(name: str, bundle: dict, weather: pd.DataFrame, dates: list[pd.Ti
     return {"file": path.name, "dates": [d.strftime("%Y-%m-%d") for d in dates]}
 
 
-def write_daily_seasons(bundle: dict, weather: pd.DataFrame) -> dict[str, dict]:
+def write_daily_seasons(bundle: dict, weather: pd.DataFrame, out_dir: Path = OUT_DIR) -> dict[str, dict]:
     """One grid per year with every day from 1 June to 30 November. Returns the manifest's `daily_seasons`."""
     first_trained, last_trained = bundle["train_years"]
     seasons = {}
     for year in DAILY_YEARS:
         dates = list(pd.date_range(f"{year}-06-01", f"{year}-11-30", freq="D"))
         # A year the model has learned from fits better than a forecast would, and the apps must say so
-        seasons[str(year)] = write_grid(f"timing_{year}", bundle, weather, dates) | {
+        seasons[str(year)] = write_grid(f"timing_{year}", bundle, weather, dates, out_dir) | {
             "trained_on_year": first_trained <= year <= last_trained
         }
     return seasons
@@ -235,16 +219,16 @@ def _fetch_recent(raw: pd.DataFrame, first: date, last: date, threads: int = 8) 
     return recent
 
 
-def _features_for(cells: pd.DataFrame) -> pd.DataFrame:
-    feat = _compute_cell_features(cells)
-    return feat.loc[feat["date"] >= cells.attrs["keep_from"], sorted(WEATHER_COLUMNS)]
+def _features_for(cells: pd.DataFrame, normals: dict) -> pd.DataFrame:
+    feat = _compute_cell_features(cells, normals)
+    return feat.loc[feat["date"] >= cells.attrs["keep_from"], WEATHER_COLUMNS]
 
 
-def live_weather(today: date) -> pd.DataFrame:
-    """Weather features for today .. today+9 in every cell.
+def live_weather(today: date, normals: dict, keep_from: date | None = None) -> pd.DataFrame:
+    """Weather features for today .. today+9 in every cell, or from `keep_from` if that is earlier.
 
     The cached history since 2015 is extended with NVE's latest days and forecast, and the whole series runs
-    through the training code. Climate normals and soil moisture are therefore the ones the model was trained on.
+    through the training code, against the climate normals of the model bundle.
     """
     raw = pd.read_parquet(WEATHER_RAW, columns=["cell_id", "wx_x", "wx_y", "lat", "lon", "wx_alt", "date", "rr", "tm"])
     # The last cached days may have been a forecast when they were stored, so they are fetched again
@@ -256,21 +240,21 @@ def live_weather(today: date) -> pd.DataFrame:
     ids = np.array_split(full["cell_id"].unique(), 14)
     parts = [full[full["cell_id"].isin(i)] for i in ids]
     for p in parts:
-        p.attrs["keep_from"] = pd.Timestamp(today)
+        p.attrs["keep_from"] = pd.Timestamp(keep_from or today)
     with ProcessPoolExecutor(14) as pool:
-        return pd.concat(pool.map(_features_for, parts), ignore_index=True)
+        return pd.concat(pool.map(partial(_features_for, normals=normals), parts), ignore_index=True)
 
 
 # --- Manifest -----------------------------------------------------------------------------------
 
 
-def _weather_cells() -> dict[str, list]:
-    cells = json.loads((OUT_DIR / "weather_cell_normals.json").read_text())["cells"]
+def _weather_cells(out_dir: Path) -> dict[str, list]:
+    cells = json.loads((out_dir / "weather_cell_normals.json").read_text())["cells"]
     keys = {"id": "cell_id", "lat": "lat", "lon": "lon", "x": "x_utm33", "y": "y_utm33", "alt": "alt_m"}
     return {short: [c[key] for c in cells] for short, key in keys.items()}
 
 
-def write_manifest(timelines: dict, daily_seasons: dict) -> Path:
+def write_manifest(timelines: dict, daily_seasons: dict, out_dir: Path = OUT_DIR) -> Path:
     from soppsted.national_tiles import (
         BOUNDS,
         HABITAT_ARCHIVES,
@@ -283,6 +267,7 @@ def write_manifest(timelines: dict, daily_seasons: dict) -> Path:
 
     manifest = {
         "version": "3.0",
+        "model_version": MODEL_VERSION,
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "base_url": BASE_URL,
         "species": [
@@ -298,11 +283,11 @@ def write_manifest(timelines: dict, daily_seasons: dict) -> Path:
             "archives": {
                 "hab": [f"{n}.pmtiles" for n in HABITAT_ARCHIVES],
                 "meta": "site_meta.pmtiles", "extra": "site_extra.pmtiles",
-                "terrain": "site_terrain.pmtiles", "trees": f"{TREE_ARCHIVE}.pmtiles", "trails": "trails.pmtiles",
+                "terrain": "site_terrain.pmtiles", "trees": f"{TREE_ARCHIVE}.pmtiles", "trails": TRAILS_ARCHIVE,
             },
         },
         "bookmarks": {name: list(view) for name, view in BOOKMARKS.items()},
-        "weather_cells": _weather_cells(),
+        "weather_cells": _weather_cells(out_dir),
         "timelines": timelines,
         "daily_seasons": daily_seasons,
         "timing_format": {
@@ -323,38 +308,41 @@ def write_manifest(timelines: dict, daily_seasons: dict) -> Path:
             c: {"name": name, "max": 1.0 if name == "sr16_covered" else 100.0} for c, name in zip("rgba", TREE_CHANNELS, strict=True)
         },
     }
-    tmp = MANIFEST.with_suffix(".part")
+    path = out_dir / MANIFEST.name
+    tmp = path.with_suffix(".part")
     tmp.write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
-    tmp.replace(MANIFEST)
-    print(f"[timing] wrote {MANIFEST.name}, {MANIFEST.stat().st_size / 1024:.0f} KB")
-    return MANIFEST
+    tmp.replace(path)
+    print(f"[timing] wrote {path.name}, {path.stat().st_size / 1024:.0f} KB")
+    return path
 
 
-def export_national_timing(live_only: bool = False, daily_only: bool = False) -> Path:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    bundle = load_v2_bundle()
+def export_national_timing(live_only: bool = False, daily_only: bool = False, out_dir: Path = OUT_DIR) -> Path:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    bundle = load_v3_bundle()
     if live_only:
-        manifest = json.loads(MANIFEST.read_text())
+        manifest = json.loads((out_dir / MANIFEST.name).read_text())
         timelines, daily_seasons = manifest["timelines"], manifest["daily_seasons"]
     else:
-        weather = pd.read_parquet(WEATHER_FEATURES, columns=sorted(WEATHER_COLUMNS))
-        daily_seasons = write_daily_seasons(bundle, weather)
+        shutil.copyfile(NORMALS_JSON_PATH, out_dir / "weather_cell_normals.json")
+        weather = pd.read_parquet(WEATHER_PATH, columns=WEATHER_COLUMNS)
+        daily_seasons = write_daily_seasons(bundle, weather, out_dir)
         if daily_only:
-            return write_manifest(json.loads(MANIFEST.read_text())["timelines"], daily_seasons)
+            return write_manifest(json.loads((out_dir / MANIFEST.name).read_text())["timelines"], daily_seasons, out_dir)
         timelines = {
             f"autumn_{year}": write_grid(
-                f"timing_autumn_{year}", bundle, weather, list(pd.date_range(f"{year}-07-01", f"{year}-11-15", freq="4D"))
+                f"timing_autumn_{year}", bundle, weather,
+                list(pd.date_range(f"{year}-07-01", f"{year}-11-15", freq="4D")), out_dir,
             )
             for year in (2024, 2025)
         }
         del weather
     today = date.today()
     started = time.time()
-    live = live_weather(today)
+    live = live_weather(today, bundle["weather_normals"])
     print(f"[timing] live weather for {live['cell_id'].nunique()} cells in {time.time() - started:.0f} s", flush=True)
-    timelines["live_9d"] = write_grid("timing_live", bundle, live, list(pd.date_range(today, periods=LIVE_DAYS)))
-    shutil.copyfile(OUTPUT_DIR / "backtest_report_v2.json", OUT_DIR / "backtest_report_v2.json")
-    return write_manifest(timelines, daily_seasons)
+    dates = list(pd.date_range(today, periods=LIVE_DAYS))
+    timelines["live_9d"] = write_grid("timing_live", bundle, live, dates, out_dir)
+    return write_manifest(timelines, daily_seasons, out_dir)
 
 
 def main() -> None:
@@ -362,8 +350,9 @@ def main() -> None:
     only = parser.add_mutually_exclusive_group()
     only.add_argument("--live-only", action="store_true", help="refresh only the forecast")
     only.add_argument("--daily-only", action="store_true", help="rebuild only the daily seasons")
+    parser.add_argument("--out-dir", type=Path, default=OUT_DIR)
     args = parser.parse_args()
-    export_national_timing(args.live_only, args.daily_only)
+    export_national_timing(args.live_only, args.daily_only, args.out_dir)
 
 
 if __name__ == "__main__":

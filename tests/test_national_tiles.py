@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import io
 import json
-import math
 from functools import lru_cache
 
 import mercantile
@@ -22,9 +21,10 @@ from scipy.spatial import cKDTree
 
 from soppsted import national_tiles as nt
 from soppsted import national_timing_export as te
+from soppsted import timing_v3
 from soppsted.config import TARGET_SPECIES
 from soppsted.hydrology import physiological_season_gate
-from soppsted.timing_export import eval_timing_multiplier_json
+from soppsted.release_v3 import BUNDLE_PATH, load_v3_bundle
 
 REGIONS = {
     "Oslomarka": (10.72, 60.02),
@@ -45,7 +45,7 @@ needs_tiles = pytest.mark.skipif(
 )
 TIMING_FILES = ("timing_autumn_2024", "timing_autumn_2025", "timing_live", *(f"timing_{year}" for year in te.DAILY_YEARS))
 needs_timing = pytest.mark.skipif(
-    not all((te.OUT_DIR / f"{n}.bin").exists() for n in TIMING_FILES), reason="national timing is not built"
+    not (BUNDLE_PATH.exists() and all((te.OUT_DIR / f"{n}.bin").exists() for n in TIMING_FILES)), reason="national timing is not built"
 )
 
 
@@ -201,6 +201,60 @@ def test_climate_normals_are_smooth_between_cells() -> None:
     assert np.abs(np.diff(out["cell_gdd_normal"])).max() < 25  # per 300 m, where neighbours differ by 1000
 
 
+# --- Habitat percentiles ------------------------------------------------------------------------
+
+
+def test_byte_230_is_the_best_tenth_of_the_forest_area() -> None:
+    rng = np.random.default_rng(5)
+    logits, weights = rng.normal(-3.0, 0.8, 200_000).astype(np.float16), rng.uniform(0.1, 0.3, 200_000)
+    quantiles = nt.histogram_quantiles(nt.logit_histogram(logits[None], weights)[0])
+    assert quantiles.shape == (1001,) and (np.diff(quantiles) >= 0).all()
+    none = np.zeros(len(logits), bool)
+    out = nt.habitat_bytes(logits, none, none, quantiles, quantiles)
+    assert out.min() >= 1
+    for limit, share in ((191, 0.253), (230, 0.10), (242, 0.051)):
+        assert abs(weights[out >= limit].sum() / weights.sum() - share) < 0.003
+
+
+def test_forest_quantiles_weigh_pixels_by_area() -> None:
+    logits = np.array([[-4.0, -2.0]], np.float16)
+    quantiles = nt.histogram_quantiles(nt.logit_histogram(logits, np.array([3.0, 1.0]))[0])
+    assert abs(quantiles[700] + 4.0) < 0.01 and abs(quantiles[800] + 2.0) < 0.01
+
+
+def test_logits_outside_the_histogram_are_an_error() -> None:
+    for bad in (np.nan, 9.0, -13.0):
+        with pytest.raises(ValueError):
+            nt.logit_histogram(np.array([[0.0, bad]]), np.ones(2))
+
+
+def test_clear_cuts_and_the_fallback_model_have_their_own_rules() -> None:
+    primary, fallback = np.linspace(-8, 2, 1001), np.linspace(-4, 0, 1001)
+    logits = np.array([2.0, 2.0, -2.0, -1.0, -11.0], np.float16)
+    use_fallback = np.array([False, False, False, True, False])
+    cut = np.array([False, True, False, False, False])
+    out = nt.habitat_bytes(logits, use_fallback, cut, primary, fallback)
+    # The 75th percentile by the fallback model's own quantiles, the 60th by those of the primary one
+    assert out.tolist() == [255, 64, 153, 191, 1]
+
+
+def test_area_weights_follow_the_latitude() -> None:
+    forest = np.zeros((nt.SIDE, nt.SIDE), bool)
+    forest[0, :3] = forest[-1, 0] = True
+    t = mercantile.tile(*REGIONS["Tromsø"], nt.BLOCK_ZOOM)
+    b = mercantile.bounds(t)
+    weights = nt.area_weights(t, forest)
+    assert np.allclose(weights, np.cos(np.radians([b.north] * 3 + [b.south])) ** 2, atol=1e-4)
+
+
+@needs_tiles
+def test_habitat_covers_the_forest_and_nothing_else() -> None:
+    for place in ("Søndeled", "Alta"):
+        habitat = _species(_region(place))
+        forest = _region(place)["site_meta"][..., 3] > 0
+        assert ((habitat > 0) == forest).all()
+
+
 # --- Timing grids -------------------------------------------------------------------------------
 
 
@@ -254,33 +308,25 @@ def test_daily_season_agrees_with_the_four_day_grid(year: str) -> None:
 @pytest.mark.parametrize(
     ("group", "key"), [("timelines", "autumn_2025"), *(("daily_seasons", str(year)) for year in te.DAILY_YEARS)]
 )
-def test_grid_matches_the_exported_model_exactly(group: str, key: str) -> None:
-    """The pure-Python evaluator of `timing_model.json` is what the apps port, so it is the reference here."""
-    model = json.loads((te.OUT_DIR / "timing_model.json").read_text())
-    manifest = _manifest()
+def test_grid_holds_the_multipliers_of_the_model_exactly(group: str, key: str) -> None:
+    """For 25 cells, every species, class and day is the byte `round(multipliers x 40)`."""
+    manifest, bundle = _manifest(), load_v3_bundle()
     entry = manifest[group][key]
-    mult, records = te.decode_grid((te.OUT_DIR / entry["file"]).read_bytes())
-    cells = manifest["weather_cells"]["id"]
-    rng = np.random.default_rng(7)
-    picks = [(int(c), int(d)) for c, d in zip(rng.integers(0, 626, 25), rng.integers(0, len(entry["dates"]), 25))]
-    wanted = [cells[c] for c, _ in picks]
-    weather = pd.read_parquet(te.WEATHER_FEATURES, columns=sorted(te.WEATHER_COLUMNS), filters=[("cell_id", "in", wanted)])
-    weather = weather.set_index(["cell_id", "date"])
-    for c, d in picks:
-        row = weather.loc[(cells[c], pd.Timestamp(entry["dates"][d]))]
-        for s, mc in ((c % 16, d % 4), (d % 16, c % 4)):
-            values = {"species_idx": s, "moisture_class": mc}
-            features = [
-                float(values[f] if f in values else row[te.LAPSE_SOURCES.get(f, f)]) for f in model["feature_names"]
-            ]
-            features = [None if math.isnan(v) else v for v in features]
-            expected = eval_timing_multiplier_json(
-                model, SLUGS[s], features, float(row["doy"]), float(row["snow_swe"]),
-                float(row["tm_14d"]), float(row["frost_days_14d"]),
-            )[2]
-            assert abs(mult[c, s, mc, d] - expected) <= 0.0125 + 1e-4, (c, s, mc, d)
-        assert records[c, d]["tm_14d_x10"] == round(float(row["tm_14d"]) * 10)
-        assert records[c, d]["rr_14d_x10"] == round(float(row["rr_14d"]) * 10)
+    data = (te.OUT_DIR / entry["file"]).read_bytes()
+    _, records = te.decode_grid(data)
+    cells, n_days = manifest["weather_cells"]["id"], len(entry["dates"])
+    assert cells == bundle["timing_cell_ids"].tolist()
+    picks = np.sort(np.random.default_rng(7).choice(len(cells), 25, replace=False))
+    weather = pd.read_parquet(
+        te.WEATHER_PATH, columns=te.WEATHER_COLUMNS,
+        filters=[("cell_id", "in", [cells[c] for c in picks]), ("date", "in", list(pd.to_datetime(entry["dates"])))],
+    ).sort_values(["cell_id", "date"])
+    mult = timing_v3.multipliers(bundle, weather).reshape(16, 4, len(picks), n_days).transpose(2, 0, 1, 3)
+    stored = np.frombuffer(data, np.uint8, len(cells) * 16 * 4 * n_days, offset=24).reshape(len(cells), 16, 4, n_days)
+    assert np.array_equal(stored[picks], np.round(mult * 40).astype(np.uint8))
+    for column, field in (("tm_14d", "tm_14d_x10"), ("rr_14d", "rr_14d_x10")):
+        wanted = np.round(weather[column].to_numpy(np.float64) * 10).reshape(len(picks), n_days)
+        assert np.array_equal(records[field][picks], wanted)
 
 
 @needs_timing
@@ -312,6 +358,7 @@ def test_northern_autumn_ends_earlier() -> None:
 def test_manifest_schema() -> None:
     m = _manifest()
     assert m["version"] == "3.0"
+    assert m["model_version"] == "v3.0"
     assert m["base_url"] == "https://data.soppsted.com"
     assert [s["slug"] for s in m["species"]] == SLUGS
     assert all(set(s) == {"slug", "name", "scientific", "detectability", "season_start_doy", "season_end_doy"} for s in m["species"])

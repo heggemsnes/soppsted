@@ -12,6 +12,7 @@ The forecast for the next days is fetched in `national_timing_export.py`, throug
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
 
@@ -262,9 +263,15 @@ def _payloads_to_frames(
     return raw_df
 
 
-def _compute_cell_features(raw_df: pd.DataFrame) -> pd.DataFrame:
-    """Bucket model, phenology and annual rain normal. Every feature uses one cell only."""
-    feat_df = compute_climate_relative_weather_features(raw_df)
+def _compute_cell_features(raw_df: pd.DataFrame, normals: Mapping | None = None) -> pd.DataFrame:
+    """Bucket model, phenology and annual rain normal. Every feature uses one cell only.
+
+    `normals` are frozen climate normals from `fit_cell_weather_normals`. v3 always passes them; v2 had none.
+    """
+    feat_df = compute_climate_relative_weather_features(raw_df, normals=normals)
+    if normals is not None:
+        rain = {cell_id: n["cell_annual_rr_normal"] for cell_id, n in normals.items()}
+        return feat_df.assign(cell_annual_rr_normal=feat_df["cell_id"].map(rain).astype(np.float32))
     # Cell annual precipitation normal (climate continentality/oceanicity proxy for habitat!)
     yr_rr = feat_df[feat_df["year"].between(2016, 2025)].groupby(["cell_id", "year"])["rr"].sum()
     cell_rr_norm = yr_rr.groupby("cell_id").median().rename("cell_annual_rr_normal").astype(np.float32)

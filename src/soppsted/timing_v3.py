@@ -80,6 +80,7 @@ DEV_YEARS = tuple(range(DATA_START_YEAR, DATA_END_YEAR + 1))
 N_SPECIES = len(TARGET_SPECIES)
 N_CLASSES = 4
 MULT_MAX = 5.5
+MULT_SCALE = 40.0  # the timing grids hold the multiplier x 40 in one byte
 BASELINE_CLAMP = float(np.log(3.0))
 
 SEASON_START = np.array([s.season_start_doy for s in TARGET_SPECIES])

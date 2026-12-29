@@ -4,15 +4,23 @@ Needs `rclone` and R2_BUCKET, R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KE
 environment or in `${SOPPSTED_R2_ENV:-~/.config/soppsted/r2.env}`). Credentials are passed as
 environment variables, never on the command line.
 
-    python -m soppsted.national_upload [--verify-only] [--live-only | --daily-only | --habitat-only]
+The weather grids (`timing_*.bin`) are always read whole, so they are stored gzipped, with `Content-Encoding: gzip`, and
+browsers unpack them on the way in. That takes a season from 8.2 to 1.8 MB. The PMTiles archives are read in ranges, and
+must stay as they are: a range of a gzipped file is of no use to anyone.
+
+    python -m soppsted.national_upload [--verify-only] [--live-only | --daily-only | --habitat-only | --model-only]
 """
 
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import os
 import subprocess
+import tempfile
+import time
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -29,11 +37,18 @@ TILE_FILES = tuple(f"{name}.pmtiles" for name in ARCHIVES)
 HABITAT_FILES = tuple(f"{name}.pmtiles" for name in HABITAT_ARCHIVES)
 LIVE_FILES = ("timing_live.bin", "norway_manifest.json")
 DAILY_FILES = tuple(f"timing_{year}.bin" for year in DAILY_YEARS)
-# The manifest goes last, so it never names a file or a date that is not there yet
+REPORT = "backtest_report_v3.json"
+# The manifest goes last, so it never names a file or a date that is not there yet. The bucket also keeps
+# `timing_model.json` and `backtest_report_v2.json` from v2, for anyone who reads them. They are never sent again.
 DATA_FILES = (
-    "timing_autumn_2024.bin", "timing_autumn_2025.bin", *DAILY_FILES, "timing_model.json", "backtest_report_v2.json", *LIVE_FILES,
+    "timing_autumn_2024.bin", "timing_autumn_2025.bin", *DAILY_FILES, "weather_cell_normals.json", REPORT, *LIVE_FILES,
 )
 ORIGIN = "https://example.com"
+
+
+def is_gzipped(name: str) -> bool:
+    """Whether a file is stored gzipped in the bucket."""
+    return name.startswith("timing_") and name.endswith(".bin")
 
 
 def _settings() -> dict[str, str]:
@@ -60,20 +75,32 @@ def bucket_listing(settings: dict[str, str]) -> dict[str, int]:
     return {f["Path"]: f["Size"] for f in json.loads(_rclone(settings, "lsjson", f"r2:{settings['R2_BUCKET']}"))}
 
 
-def upload(live_only: bool = False, habitat_only: bool = False, daily_only: bool = False) -> None:
-    settings = _settings()
-
-    def send(name: str) -> None:
-        max_age = 86400 if name.endswith(".pmtiles") or name in DAILY_FILES else 1800
+def send(settings: dict[str, str], name: str) -> None:
+    max_age = 86400 if name.endswith(".pmtiles") or name in DAILY_FILES else 1800
+    source, extra = OUT_DIR / name, ()
+    with tempfile.TemporaryDirectory() as tmp:
+        if is_gzipped(name):
+            source = Path(tmp) / name
+            # Without a time in the header, the same grid always gives the same bytes
+            source.write_bytes(gzip.compress((OUT_DIR / name).read_bytes(), 9, mtime=0))
+            extra = ("--header-upload", "Content-Encoding: gzip", "--header-upload", "Content-Type: application/octet-stream")
         _rclone(
-            settings, "copyto", str(OUT_DIR / name), f"r2:{settings['R2_BUCKET']}/{name}",
-            "--header-upload", f"Cache-Control: public, max-age={max_age}",
+            settings, "copyto", str(source), f"r2:{settings['R2_BUCKET']}/{name}",
+            "--header-upload", f"Cache-Control: public, max-age={max_age}", *extra,
             "--s3-chunk-size", "32M", "--s3-upload-concurrency", "4", "--ignore-times",
         )
-        print(f"[upload] {name}, {(OUT_DIR / name).stat().st_size / 1e6:.1f} MB", flush=True)
+        print(f"[upload] {name}, {source.stat().st_size / 1e6:.2f} MB{' gzipped' if extra else ''}", flush=True)
+
+
+def upload(
+    live_only: bool = False, habitat_only: bool = False, daily_only: bool = False, model_only: bool = False
+) -> None:
+    settings = _settings()
 
     if habitat_only:
-        tiles, data = HABITAT_FILES, ("backtest_report_v2.json", "norway_manifest.json")
+        tiles, data = HABITAT_FILES, (REPORT, "norway_manifest.json")
+    elif model_only:
+        tiles, data = HABITAT_FILES, DATA_FILES
     elif live_only:
         tiles, data = (), LIVE_FILES
     elif daily_only:
@@ -82,29 +109,61 @@ def upload(live_only: bool = False, habitat_only: bool = False, daily_only: bool
         data = DATA_FILES
         tiles = TILE_FILES if TRAILS in bucket_listing(settings) else (*TILE_FILES, TRAILS)
     with ThreadPoolExecutor(3) as pool:
-        list(pool.map(send, (*tiles, *data[:-1])))
-    send(data[-1])
+        list(pool.map(lambda name: send(settings, name), (*tiles, *data[:-1])))
+    send(settings, data[-1])
+
+
+def _gunzip(data: bytes) -> bytes | None:
+    try:
+        return gzip.decompress(data)
+    except (OSError, EOFError, zlib.error):
+        return None
+
+
+def check_public_file(client: httpx.Client, url: str, local: Path, params: dict[str, str] | None = None) -> tuple[list[str], str]:
+    """What is wrong with how a file is served, and a line about it.
+
+    A gzipped file is fetched whole, compared after unpacking. Of any other file, a range must give its first bytes.
+    """
+    headers = {"Origin": ORIGIN, "Accept-Encoding": "gzip" if is_gzipped(local.name) else "identity"}
+    if not is_gzipped(local.name):
+        headers["Range"] = "bytes=0-126"
+    with client.stream("GET", url, params=params, headers=headers) as resp:
+        sent = b"".join(resp.iter_raw())  # as it came over the wire, not unpacked
+    checks = {"CORS *": resp.headers.get("access-control-allow-origin") == "*"}
+    if is_gzipped(local.name):
+        checks |= {
+            "status 200": resp.status_code == 200,
+            "gzip": resp.headers.get("content-encoding") == "gzip",
+            "type": resp.headers.get("content-type") == "application/octet-stream",
+            "bytes": _gunzip(sent) == local.read_bytes(),
+        }
+        size = f"{len(sent) / 1e6:.2f} MB gzipped, {local.stat().st_size / 1e6:.2f} MB unpacked"
+    else:
+        with local.open("rb") as f:
+            first = f.read(127)
+        checks |= {
+            "status 206": resp.status_code == 206,
+            "not compressed": "content-encoding" not in resp.headers,
+            "size": resp.headers.get("content-range", "").endswith(f"/{local.stat().st_size}"),
+            "bytes": sent == first,
+        }
+        size = f"{local.stat().st_size / 1e6:.2f} MB"
+    return [k for k, ok in checks.items() if not ok], f"{local.name}: {resp.status_code}, {size}, {resp.headers.get('cache-control')}"
 
 
 def verify() -> bool:
-    """Compare the public files with the local ones: size, first bytes, range requests, CORS and caching."""
+    """Compare the public files with the local ones, and check compression, range requests, CORS and caching."""
     settings = _settings()
     ok = True
+    # The edge may keep the old timing grids at the plain address for up to a day. The web app never sees them,
+    # since it asks for `?v=<generated_at>`, so an address that is new to the edge is what tells if the upload worked
+    fresh = {"v": str(time.time_ns())}
     with httpx.Client(timeout=60.0) as client:
         for name in (*TILE_FILES, TRAILS, *DATA_FILES):
-            local = OUT_DIR / name
-            resp = client.get(f"{BASE_URL}/{name}", headers={"Range": "bytes=0-126", "Origin": ORIGIN})
-            total = resp.headers.get("content-range", "/0").rsplit("/", 1)[1]
-            with local.open("rb") as f:
-                checks = {
-                    "206": resp.status_code == 206,
-                    "cors": resp.headers.get("access-control-allow-origin") in ("*", ORIGIN),
-                    "size": total == str(local.stat().st_size),
-                    "bytes": resp.content == f.read(127),
-                }
-            ok &= all(checks.values())
-            print(f"[verify] {'ok  ' if all(checks.values()) else 'FAIL'} {name}: {resp.status_code}, {int(total) / 1e6:.2f} MB, "
-                  f"cache-control={resp.headers.get('cache-control')}, failed={[k for k, v in checks.items() if not v]}")
+            failed, line = check_public_file(client, f"{BASE_URL}/{name}", OUT_DIR / name, fresh)
+            ok &= not failed
+            print(f"[verify] {'FAIL' if failed else 'ok  '} {line}, failed={failed}")
     listing = bucket_listing(settings)
     print(f"[verify] {len(listing)} files in the bucket, {sum(listing.values()) / 1e9:.3f} GB")
     return ok
@@ -117,9 +176,10 @@ def main() -> None:
     only.add_argument("--live-only", action="store_true", help="only the forecast and the manifest")
     only.add_argument("--daily-only", action="store_true", help="only the daily seasons and the manifest")
     only.add_argument("--habitat-only", action="store_true", help="only the habitat tiles, the report and the manifest")
+    only.add_argument("--model-only", action="store_true", help="all that a new model changes: everything but the site archives")
     args = parser.parse_args()
     if not args.verify_only:
-        upload(args.live_only, args.habitat_only, args.daily_only)
+        upload(args.live_only, args.habitat_only, args.daily_only, args.model_only)
     if not verify():
         raise SystemExit("some files are not served correctly")
 

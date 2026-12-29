@@ -1,29 +1,47 @@
-"""All-Norway habitat and site tiles (z5-11) as seven raster PMTiles archives of lossless RGBA PNGs.
+"""All-Norway habitat tiles (z5-11) as four raster PMTiles archives of lossless RGBA PNGs.
 
-Input is the 40 m source mosaics from `ingest/national_grid40.py`. Norway is scored in blocks of one z8 tile
-(2048 x 2048 pixels at z11). Features are sampled at the centre of every forested z11 pixel and scored there,
-so there are no block seams, and no scored value is ever resampled. A finished block is one zip file in
-`tile_cache/blocks_<id>/`, and a later run only builds blocks that are missing. The id follows the model, the
-calibration and `BLOCK_VERSION`, so blocks from an older model are never mixed in.
+The forest is the one that is already published: every pixel with alpha > 0 in `site_meta.pmtiles` is scored, and no
+other. The site archives are therefore inputs here, and never change when the habitat model does. `site_meta`,
+`site_extra` and `site_terrain` were made by this module as it was in commit 7c2b9fd.
 
-Archives in `outputs/norway/` (all bytes are 0 outside Norwegian forest unless noted):
-- `hab_group{0..3}.pmtiles`  RGBA = species 4k..4k+3, habitat percentile 1..255
+Norway is scored in blocks of one z8 tile (2048 x 2048 pixels at z11). Features are sampled at the centre of every
+forest pixel and scored there, so there are no block seams, and no scored value is ever resampled. Terrain, soil,
+wetness and AlphaEarth come from the 40 m mosaics of `ingest/national_grid40.py`, NIBIO SR16 straight from its own 16 m
+rasters through `sr16_stats.py`, by the same rules as for the training points.
+
+Two passes, since a habitat percentile is a rank among all of Norway's forest:
+
+1. `score` saves the raw logits of every forest pixel. Pixels with SR16 are scored by the primary model (A3). The few
+   without any SR16 forest within 336 m are scored by the fallback model (A1), which does not use SR16.
+2. `quantiles` turns them into 1001 forest quantiles per model and species. Pixels count by their true area, cos2 of
+   the latitude, because a z11 pixel covers 2.4 times more ground at 58 N than at 70 N. A1 gets quantiles of its own,
+   from every 50th forest pixel.
+3. `blocks` maps logits to percentiles, applies the clear-cut penalty and cuts tiles.
+4. `pack` writes the archives to `outputs/norway_v3/`, from where they are released.
+
+Finished blocks are files in `tile_cache/`, and a later run only makes those that are missing. Their directories are
+named by a hash of all they depend on, so blocks from an older model are never mixed in.
+
+All archives, 0 outside Norwegian forest unless noted:
+- `hab_group{0..3}.pmtiles`  RGBA = species 4k..4k+3, habitat percentile x 2.55 as 1..255. 230 and up is the best 10 %
 - `site_meta.pmtiles`        R moisture class 0-3, G broadleaved hosts, B spruce, A 255 forest / 128 clearcut
 - `site_extra.pmtiles`       R depth to water in 2 cm steps, G lime content x 50, B elevation in 4 m steps, A as above.
                              Depth and moisture class are terrain estimates where NIBIO has no map (40 % of the forest)
 - `site_terrain.pmtiles`     R metres to nearest trail / 10 (all Norwegian land), G autumn sun, B naturskog, A forest
+- `site_trees_sr16.pmtiles`  NIBIO's own tree species, see `national_trees.py`
 
-An eighth archive, `site_trees_sr16.pmtiles`, has NIBIO's own tree species for the same pixels. `national_trees.py`
-builds it from the finished `site_meta.pmtiles`. The broadleaved hosts and spruce in `site_meta` are what the habitat
-model was trained on. They come from a classifier that is often wrong about the common trees, so do not show them as facts.
+The broadleaved hosts and spruce in `site_meta` come from a classifier that is often wrong about the common trees, so
+do not show them as facts.
 
 Below z11 every pixel summarises its z11 forest pixels directly, never an already summarised level: the mode for
 moisture class and the mean for the rest. Habitat used to be the 80th percentile, which lifted whole regions
 into the top classes when zoomed out.
 
     python -m soppsted.national_tiles calibrate       # fit depth-to-water for ground deeper than 1 m
-    python -m soppsted.national_tiles blocks [--only 8/135/74 ...] [--workers 12]
-    python -m soppsted.national_tiles pack [--habitat-only]   # the site archives do not depend on the habitat models
+    python -m soppsted.national_tiles score [--only 8/135/74 ...] [--workers 10]
+    python -m soppsted.national_tiles quantiles
+    python -m soppsted.national_tiles blocks [--only 8/135/74 ...] [--workers 10]
+    python -m soppsted.national_tiles pack
 """
 
 from __future__ import annotations
@@ -41,14 +59,17 @@ import pickle
 import time
 import zipfile
 import zlib
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from datetime import date
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
 import mercantile
 import numpy as np
 import pandas as pd
+from PIL import Image
+from pmtiles.reader import MmapSource, Reader, all_tiles
 from pmtiles.tile import Compression, TileType, zxy_to_tileid
 from pmtiles.writer import Writer
 from pyproj import Proj, Transformer
@@ -65,12 +86,29 @@ from soppsted.ingest.alphaearth import (
 )
 from soppsted.ingest.national_geo import autumn_solar_ratio
 from soppsted.model_v2 import HABITAT_V2_FEATURES, _logit
+from soppsted.sr16_stats import HABITAT_SR16_FEATURES, MAP_YEAR, sr16_window_stats_grid
 
 OUT_DIR = OUTPUT_DIR / "norway"
-CALIBRATION = grid.CACHE_DIR / "dtw_calibration.json"
+STAGING_DIR = OUTPUT_DIR / "norway_v3"  # new archives are checked here before they replace those in `OUT_DIR`
+META_PATH = OUT_DIR / "site_meta.pmtiles"
 VERTICES = OUT_DIR / "trail_vertices_utm33.npy"
-NORMALS = OUT_DIR / "weather_cell_normals.json"
-MODEL_PATH = MODELS_DIR / "soppsted_v2_frozen.pkl"
+QUANTILES_PATH = MODELS_DIR / "habitat_v3_forest_quantiles.json"
+
+
+@dataclass(frozen=True)
+class Recipe:
+    """A habitat model, and the two things its features depend on besides the source mosaics."""
+
+    model: Path
+    normals: Path  # climate normals per weather cell
+    datasets: Path  # the finds that calibrate depth to water
+    calibration: Path
+
+
+V3 = Recipe(
+    MODELS_DIR / "soppsted_v3_frozen.pkl", OUTPUT_DIR / "datasets_v3" / "weather_cell_normals.json",
+    OUTPUT_DIR / "datasets_v3", grid.CACHE_DIR / "dtw_calibration.json",
+)
 
 MIN_ZOOM, MAX_ZOOM, BLOCK_ZOOM = 5, 11, 8
 BOUNDS = (4.5, 57.9, 31.3, 71.25)
@@ -85,13 +123,19 @@ SOLAR_AUTUMN_MAX = 2.0
 NATURSKOG_PROB_MAX = 100.0
 
 HABITAT_ARCHIVES = tuple(f"hab_group{k}" for k in range(-(-len(TARGET_SPECIES) // 4)))
-BLOCK_ARCHIVES = HABITAT_ARCHIVES + ("site_meta", "site_extra", "site_terrain")
 TREE_ARCHIVE = "site_trees_sr16"
 TREE_CHANNELS = ("sr16_furu", "sr16_lauv", "sr16_gran", "sr16_covered")  # RGBA
-ARCHIVES = (*BLOCK_ARCHIVES, TREE_ARCHIVE)
-BLOCK_VERSION = 6  # raise when a change below alters the content of a block
+ARCHIVES = (*HABITAT_ARCHIVES, "site_meta", "site_extra", "site_terrain", TREE_ARCHIVE)
+BLOCK_VERSION = 7  # raise when a change below alters the content of a block
 RECENT_CUT_YEARS = 10
 RECENT_CUT_FACTOR = 0.25
+ALPHA_FOREST, ALPHA_RECENT_CUT = 255, 128
+# Raw logits are counted in bins of 0.0024 before the quantiles are read off
+LOGIT_RANGE = (-12.0, 8.0)
+N_LOGIT_BINS = 8192
+QUANTILE_PCT = np.linspace(0.0, 100.0, 1001)
+FALLBACK_SAMPLE_STEP = 50
+PREDICT_ROWS = 400_000
 ATTRIBUTION = (
     "Soppsted; NIBIO SR16 og markfuktighet; Miljødirektoratet Naturskog; Kartverket; NGU; NVE; "
     "AlphaEarth Foundations (Google, CC-BY 4.0); OpenStreetMap contributors (ODbL)"
@@ -106,28 +150,6 @@ def pack_habitat_groups(grids: list[np.ndarray]) -> list[np.ndarray]:
     padding = [np.zeros_like(grids[0])] * (-len(grids) % 4)
     padded = grids + padding
     return [np.stack(padded[i:i + 4], axis=-1) for i in range(0, len(padded), 4)]
-
-
-def pack_site_terrain(
-    trail_distance_m: np.ndarray,
-    solar_autumn: np.ndarray,
-    naturskog_prob: np.ndarray,
-    forest_mask: np.ndarray,
-) -> np.ndarray:
-    """RGBA uint8 with missing values as 0. Decode a byte `v` with the scales in `SITE_TERRAIN_META`.
-
-    R covers every cell; 255 means 2545 m or more. G and B are 0 outside forest.
-    """
-    def u8(values: np.ndarray, unit: float) -> np.ndarray:
-        return np.clip(np.round(np.nan_to_num(values, nan=0.0) / unit), 0, 255).astype(np.uint8)
-
-    far = np.minimum(trail_distance_m, 255.0 * DISTANCE_STEP_M)  # also turns inf into 255
-    return np.stack([
-        u8(far, DISTANCE_STEP_M),
-        np.where(forest_mask, u8(solar_autumn, SOLAR_AUTUMN_MAX / 255.0), 0).astype(np.uint8),
-        np.where(forest_mask, u8(naturskog_prob, NATURSKOG_PROB_MAX / 255.0), 0).astype(np.uint8),
-        np.where(forest_mask, 255, 0).astype(np.uint8),
-    ], axis=-1)
 
 
 # value = byte * max / 255
@@ -148,7 +170,7 @@ class SourceMissing(RuntimeError):
 # --- Depth to water -----------------------------------------------------------------------------
 
 
-def calibrate_dtw() -> dict:
+def calibrate_dtw(recipe: Recipe = V3) -> dict:
     """Map wetness index to depth to water, by rank, from the training finds.
 
     `deep`: only ground deeper than 1 m. NIBIO's map service does not say how deep, but the model was trained on
@@ -156,7 +178,7 @@ def calibrate_dtw() -> dict:
     water) give the scored forest the same distribution of depths as the training data.
     """
     finds = pd.concat([
-        pd.read_parquet(OUTPUT_DIR / "datasets_v2" / f"{name}_2017_2025_enriched.parquet",
+        pd.read_parquet(recipe.datasets / f"{name}_2017_2025_enriched.parquet",
                         columns=["x_utm33", "y_utm33", "nibio_dtw_cm"])
         for name in ("targets", "terrestrial_bg")
     ])
@@ -175,7 +197,7 @@ def calibrate_dtw() -> dict:
             "dtw_cm": np.percentile(depth[use], 100 - q).round(1).tolist(),
         }
         print(f"[tiles] depth to water, {name}: {knots[name]['n_points']} finds, Spearman {knots[name]['spearman']}")
-    CALIBRATION.write_text(json.dumps(knots))
+    recipe.calibration.write_text(json.dumps(knots))
     return knots
 
 
@@ -200,27 +222,65 @@ def depth_to_water(
 
 
 @lru_cache(maxsize=1)
-def _shared() -> dict:
+def _shared(recipe: Recipe) -> dict:
     """Everything a worker process needs once."""
-    with MODEL_PATH.open("rb") as f:
+    with recipe.model.open("rb") as f:
         bundle = pickle.load(f)
     with HOST_MODEL_PATH.open("rb") as f:
         hosts = pickle.load(f)
     if hosts["model_id"] != bundle["host_classifier_metrics"]["model_id"]:
         raise RuntimeError("the habitat models were trained with another host tree classifier")
-    cells = pd.DataFrame(json.loads(NORMALS.read_text())["cells"])
-    vertices = np.load(VERTICES)
-    x, y = vertices[:, 0], vertices[:, 1]
-    vertices = vertices[(x >= -100_000) & (x <= 1_150_000) & (y >= 6_420_000) & (y <= 7_980_000)]
+    cells = pd.DataFrame(json.loads(recipe.normals.read_text())["cells"])
     return {
         "models": bundle["habitat_models"],
+        "fallback_models": bundle.get("habitat_fallback_models"),
         "hosts": hosts,
         "cells": cells,
         "cell_tree": cKDTree(cells[["x_utm33", "y_utm33"]].to_numpy()),
-        "vertices": vertices,
-        "dtw": json.loads(CALIBRATION.read_text()),
+        "dtw": json.loads(recipe.calibration.read_text()),
         "aef_tiles": grid.aef_tiles(),
     }
+
+
+# --- The published forest -----------------------------------------------------------------------
+
+
+def tile_ids(path: Path) -> set[tuple[int, int, int]]:
+    with path.open("rb") as f:
+        return {zxy for zxy, _ in all_tiles(MmapSource(f))}
+
+
+def published_blocks() -> list[mercantile.Tile]:
+    """The z8 blocks with forest."""
+    shift = MAX_ZOOM - BLOCK_ZOOM
+    keys = {(x >> shift, y >> shift) for z, x, y in tile_ids(META_PATH) if z == MAX_ZOOM}
+    return [mercantile.Tile(x, y, BLOCK_ZOOM) for x, y in sorted(keys)]
+
+
+def archive_block(path: Path, tile: mercantile.Tile) -> np.ndarray:
+    """The z11 pixels of an archive in one block."""
+    per_side = SIDE // TILE
+    out = np.zeros((SIDE, SIDE, 4), dtype=np.uint8)
+    with path.open("rb") as f:
+        reader = Reader(MmapSource(f))
+        for ty in range(per_side):
+            for tx in range(per_side):
+                data = reader.get(MAX_ZOOM, tile.x * per_side + tx, tile.y * per_side + ty)
+                if data is not None:
+                    at = (slice(ty * TILE, (ty + 1) * TILE), slice(tx * TILE, (tx + 1) * TILE))
+                    out[at] = np.array(Image.open(io.BytesIO(data)))
+    return out
+
+
+def mark_forest_cells(tile_x: int, tile_y: int) -> None:
+    """Set the 40 m cells that the block's forest pixels read from in `grid`'s forest layer."""
+    tile = mercantile.Tile(tile_x, tile_y, BLOCK_ZOOM)
+    mx, my = block_pixel_centres(tile)
+    r, c = np.nonzero(archive_block(META_PATH, tile)[..., 3])
+    x, y = _FROM_MERC.transform(mx[c], my[r])
+    row = np.round((grid.YMAX - y) / grid.RES - 0.5).astype(int)
+    col = np.round((x - grid.XMIN) / grid.RES - 0.5).astype(int)
+    grid.layer("forest", writable=True)[row, col] = 1
 
 
 def block_pixel_centres(tile: mercantile.Tile) -> tuple[np.ndarray, np.ndarray]:
@@ -307,38 +367,39 @@ def _embeddings(tiles: pd.DataFrame, lon: np.ndarray, lat: np.ndarray) -> np.nda
     return out
 
 
-def block_features(tile: mercantile.Tile) -> tuple[np.ndarray, np.ndarray, pd.DataFrame, dict[str, np.ndarray]] | None:
-    """(forest mask, trail distance, model features, site values) of a block. None without Norwegian forest."""
-    shared = _shared()
+@dataclass(frozen=True)
+class BlockFeatures:
+    """The published forest pixels of a block, and what the habitat models need to know about each, in row order."""
+
+    forest: np.ndarray  # (SIDE, SIDE) mask
+    recent_cut: np.ndarray  # as published
+    x: np.ndarray  # UTM33
+    y: np.ndarray
+    table: pd.DataFrame  # HABITAT_V2_FEATURES. Those of v3 that are not SR16 are among them
+    site: dict[str, np.ndarray]  # values for the site archives alone
+
+
+def block_features(tile: mercantile.Tile, recipe: Recipe) -> BlockFeatures:
+    shared = _shared(recipe)
+    alpha = archive_block(META_PATH, tile)[..., 3]
+    forest = alpha > 0
     mx, my = block_pixel_centres(tile)
-    x, y = _FROM_MERC.transform(*np.meshgrid(mx, my))  # float64, UTM33 northings need more than float32
+    fr, fc = np.nonzero(forest)
+    x, y = _FROM_MERC.transform(mx[fc], my[fr])  # float64, UTM33 northings need more than float32
     win = grid.window(x.min() - MARGIN_M, y.min() - MARGIN_M, x.max() + MARGIN_M, y.max() + MARGIN_M)
     row_f = (grid.YMAX - y) / grid.RES - 0.5 - win[0].start
     col_f = (x - grid.XMIN) / grid.RES - 0.5 - win[1].start
-    height, width = win[0].stop - win[0].start, win[1].stop - win[1].start
     row, col = np.round(row_f).astype(np.int32), np.round(col_f).astype(np.int32)
-    on_grid = (row >= 0) & (row < height) & (col >= 0) & (col < width)
-    row, col = np.clip(row, 0, height - 1), np.clip(col, 0, width - 1)
 
-    # The bedrock map runs out into the sea, where the elevation is 0
-    land = on_grid & ((np.asarray(grid.layer("land")[win]) == 1) & (np.asarray(grid.layer("elev")[win]) > 0))[row, col]
-    forest = on_grid & grid.forest_mask(win)[row, col]
-    if not forest.any():
-        return None
-    fr, fc = np.nonzero(forest)
-    lon, lat = _MERC_TO_LONLAT.transform(mx[fc], my[fr])
-    raw = _embeddings(shared["aef_tiles"], lon, lat)
-    has_aef = raw[:, 0] != -128
-    forest[fr[~has_aef], fc[~has_aef]] = False
-    if not forest.any():
-        return None
-    raw = raw[has_aef]
+    raw = _embeddings(shared["aef_tiles"], *_MERC_TO_LONLAT.transform(mx[fc], my[fr]))
+    if (raw[:, 0] == -128).any():
+        raise RuntimeError(f"{tile}: AlphaEarth has no data for {(raw[:, 0] == -128).sum()} published forest pixels")
 
     def nearest(name: str) -> np.ndarray:
-        return np.asarray(grid.layer(name)[win])[row[forest], col[forest]]
+        return np.asarray(grid.layer(name)[win])[row, col]
 
     feat: dict[str, np.ndarray] = {}
-    at = np.stack([row_f[forest], col_f[forest]])
+    at = np.stack([row_f, col_f])
     for name, arr in _terrain(win).items():
         feat[name] = map_coordinates(arr, at, order=1, mode="nearest", output=np.float32)
 
@@ -352,11 +413,10 @@ def block_features(tile: mercantile.Tile) -> tuple[np.ndarray, np.ndarray, pd.Da
     feat["soil_infiltration"] = optional("infiltration", 1)
 
     cut_year = optional("ns_hogst", -1979)
-    years_since = np.maximum(date.today().year - cut_year, 0.0)
+    years_since = np.maximum(MAP_YEAR - cut_year, 0.0)
     had_cut = ~np.isnan(cut_year)
     feat["had_clearcut_before_obs"] = had_cut.astype(np.float32)
     feat["years_since_clearcut"] = np.where(had_cut, years_since, 80.0).astype(np.float32)
-    recent_cut = had_cut & (years_since <= RECENT_CUT_YEARS)
 
     soil = nearest("soil_group")
     for code, name in enumerate(("thin_rock", "moraine", "sand_gravel", "marine_clay", "peat_bog"), 1):
@@ -373,7 +433,7 @@ def block_features(tile: mercantile.Tile) -> tuple[np.ndarray, np.ndarray, pd.Da
     )
     feat["moisture_class"] = trained_class.astype(np.int32)
 
-    xy = np.column_stack([x[forest], y[forest]])
+    xy = np.column_stack([x, y])
     normals = [interpolate_normals(shared["cells"], shared["cell_tree"], part) for part in np.array_split(xy, len(xy) // 200_000 + 1)]
     feat.update({name: np.concatenate([n[name] for n in normals]) for name in normals[0]})
     # In parts: 64 float bands for a whole block would take over 1 GB
@@ -383,63 +443,206 @@ def block_features(tile: mercantile.Tile) -> tuple[np.ndarray, np.ndarray, pd.Da
     ], ignore_index=True)
     feat.update({name: hosts[name].to_numpy() for name in hosts.columns})
 
-    land |= forest  # forest at sea level
-    reach = 255.0 * DISTANCE_STEP_M
-    v = shared["vertices"]
-    close = v[(v[:, 0] > x.min() - reach) & (v[:, 0] < x.max() + reach) & (v[:, 1] > y.min() - reach) & (v[:, 1] < y.max() + reach)]
-    trail = np.full(land.shape, np.inf, dtype=np.float32)
-    if len(close):
-        trail[land] = cKDTree(close).query(np.column_stack([x[land], y[land]]), distance_upper_bound=reach)[0]
-
-    site = {"recent_cut": recent_cut, "land": land, "dtw_cm": best_dtw, "moisture_class": best_class}
-    return forest, trail, pd.DataFrame({c: feat[c] for c in HABITAT_V2_FEATURES}), site
+    site = {
+        "dtw_cm": best_dtw, "moisture_class": best_class,
+        "recent_cut": had_cut & (years_since <= RECENT_CUT_YEARS),
+    }
+    table = pd.DataFrame({c: feat[c] for c in HABITAT_V2_FEATURES})
+    return BlockFeatures(forest, alpha[forest] == ALPHA_RECENT_CUT, x, y, table, site)
 
 
-def score_habitat(models: dict, features: pd.DataFrame, recent_cut: np.ndarray) -> list[np.ndarray]:
-    """Habitat byte 1..255 per species, identical to the regional maps."""
-    out = []
-    for sp in TARGET_SPECIES:
-        hm = models[sp.slug]
-        logits = _logit(hm["model"].predict_proba(features[hm["features"]])[:, 1])
-        pct = np.searchsorted(hm["bg_logit_percentiles"], logits, side="right").astype(np.float32)
-        pct = np.where(recent_cut, pct * RECENT_CUT_FACTOR, pct)
-        out.append(np.clip(np.round(pct * 2.55), 1, 255).astype(np.uint8))
+def sr16_features(x: np.ndarray, y: np.ndarray) -> tuple[pd.DataFrame, np.ndarray]:
+    """SR16 around each pixel as it is in `MAP_YEAR`, and which pixels have none and need the fallback model."""
+    values, flags = sr16_window_stats_grid(x[None], y[None], year=MAP_YEAR)
+    table, missing = pd.DataFrame({name: v[0] for name, v in values.items()}), flags.dropped[0]
+    if table.loc[~missing, HABITAT_SR16_FEATURES].isna().any(axis=None):
+        raise AssertionError("missing SR16 features for pixels that are not flagged")
+    return table, missing
+
+
+def spread(forest: np.ndarray, values: np.ndarray) -> np.ndarray:
+    """uint8 image with one value per forest pixel, 0 elsewhere."""
+    image = np.zeros(forest.shape, dtype=np.uint8)
+    image[forest] = np.clip(np.nan_to_num(values, nan=0.0), 0, 255).astype(np.uint8)
+    return image
+
+
+def site_values(block: BlockFeatures) -> dict[str, np.ndarray]:
+    """RGBA images of `site_meta` and `site_extra` from the same features. Used to check the source mosaics."""
+    def image(*channels: np.ndarray) -> np.ndarray:
+        return np.stack([spread(block.forest, c) for c in channels], axis=-1)
+
+    alpha = np.where(block.site["recent_cut"], ALPHA_RECENT_CUT, ALPHA_FOREST)
+    t = block.table
+    return {
+        "site_meta": image(block.site["moisture_class"], t["host_edellauv"] * 255.0, t["host_gran"] * 255.0, alpha),
+        "site_extra": image(block.site["dtw_cm"] / 2.0, t["ngu_kalk"] * 50.0, t["dtm_elev"] / 4.0, alpha),
+    }
+
+
+# --- Pass 1: raw logits -------------------------------------------------------------------------
+
+
+def predict_logits(models: dict, features: pd.DataFrame) -> np.ndarray:
+    """(species, row) float32"""
+    out = np.empty((len(TARGET_SPECIES), len(features)), dtype=np.float32)
+    for start in range(0, len(features), PREDICT_ROWS):
+        part = features.iloc[start:start + PREDICT_ROWS]
+        for k, sp in enumerate(TARGET_SPECIES):
+            entry = models[sp.slug]
+            out[k, start:start + len(part)] = _logit(entry["model"].predict_proba(part[entry["features"]])[:, 1])
     return out
 
 
-def block_rasters(tile: mercantile.Tile) -> tuple[dict[str, np.ndarray], np.ndarray, np.ndarray] | None:
-    """RGBA array per archive at z11, the forest mask and the land mask."""
-    found = block_features(tile)
-    if found is None:
-        return None
-    forest, trail, feat, site = found
+def area_weights(tile: mercantile.Tile, forest: np.ndarray) -> np.ndarray:
+    """cos2(latitude) per forest pixel, which is proportional to its true area."""
+    _, my = block_pixel_centres(tile)
+    return (np.cosh(my * np.pi / MERC_HALF) ** -2.0)[np.nonzero(forest)[0]]
 
-    def spread(values: np.ndarray) -> np.ndarray:
-        image = np.zeros(forest.shape, dtype=np.uint8)
-        image[forest] = np.clip(np.nan_to_num(values, nan=0.0), 0, 255).astype(np.uint8)
-        return image
 
-    alpha = spread(np.where(site["recent_cut"], 128, 255))
-    habitat = [spread(v) for v in score_habitat(_shared()["models"], feat, site["recent_cut"])]
-    rasters = dict(zip(HABITAT_ARCHIVES, pack_habitat_groups(habitat)))
-    rasters["site_meta"] = np.stack([
-        spread(site["moisture_class"]),
-        spread(feat["host_edellauv"].to_numpy() * 255.0),
-        spread(feat["host_gran"].to_numpy() * 255.0),
-        alpha,
-    ], axis=-1)
-    rasters["site_extra"] = np.stack([
-        spread(site["dtw_cm"] / 2.0),
-        spread(feat["ngu_kalk"].to_numpy() * 50.0),
-        spread(feat["dtm_elev"].to_numpy() / 4.0),
-        alpha,
-    ], axis=-1)
-    solar, naturskog = np.zeros(forest.shape, np.float32), np.zeros(forest.shape, np.float32)
-    solar[forest], naturskog[forest] = feat["dtm_solar_autumn"], feat["naturskog_prob"]
-    terrain = pack_site_terrain(trail, solar, naturskog, forest)
-    terrain[~site["land"]] = 0
-    rasters["site_terrain"] = terrain
-    return rasters, forest, site["land"]
+def logit_histogram(logits: np.ndarray, weights: np.ndarray) -> np.ndarray:
+    """(species, bin) summed weights. A logit outside `LOGIT_RANGE` is an error, not an outlier to hide."""
+    low, high = LOGIT_RANGE
+    if logits.size and not (logits.min() >= low and logits.max() < high):
+        raise ValueError(f"logits from {logits.min()} to {logits.max()} are outside {LOGIT_RANGE}, or missing")
+    bins = ((logits.astype(np.float64) - low) * (N_LOGIT_BINS / (high - low))).astype(np.int64)
+    return np.stack([np.bincount(b, weights=weights, minlength=N_LOGIT_BINS) for b in bins])
+
+
+def block_logits(tile: mercantile.Tile, recipe: Recipe = V3) -> dict[str, np.ndarray]:
+    """Raw logits of a block's forest pixels, and the area-weighted histograms of both models."""
+    shared, block = _shared(recipe), block_features(tile, recipe)
+    sr16, missing = sr16_features(block.x, block.y)
+    features = pd.concat([block.table, sr16], axis=1)
+    logits = np.empty((len(TARGET_SPECIES), len(features)), dtype=np.float16)
+    logits[:, ~missing] = predict_logits(shared["models"], features[~missing])
+    if missing.any():
+        logits[:, missing] = predict_logits(shared["fallback_models"], block.table[missing])
+    # The sample starts at another pixel in every block, so it follows no pattern in the grid
+    sample = slice(zlib.crc32(f"{tile.x}/{tile.y}".encode()) % FALLBACK_SAMPLE_STEP, None, FALLBACK_SAMPLE_STEP)
+    fallback = predict_logits(shared["fallback_models"], block.table.iloc[sample]).astype(np.float16)
+    weights = area_weights(tile, block.forest)
+    return {
+        "logits": logits,
+        "fallback": missing,
+        "histogram": logit_histogram(logits[:, ~missing], weights[~missing]),
+        "fallback_histogram": logit_histogram(fallback, weights[sample]),
+        "fallback_sample": np.array(fallback.shape[1]),
+        "fallback_area": np.array([weights[missing].sum(), weights.sum()]),
+    }
+
+
+@lru_cache(maxsize=1)
+def logits_dir() -> Path:
+    files = (V3.model, V3.calibration, V3.normals)
+    digest = hashlib.sha1(b"".join([f"{BLOCK_VERSION}".encode(), *(p.read_bytes() for p in files)])).hexdigest()
+    return grid.CACHE_DIR / f"logits_{digest[:10]}"
+
+
+def logits_path(tile: mercantile.Tile) -> Path:
+    return logits_dir() / f"{tile.z}_{tile.x}_{tile.y}.npz"
+
+
+def score_block(tile: mercantile.Tile) -> str:
+    found = block_logits(tile)
+    path = logits_path(tile)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".part")
+    with tmp.open("wb") as f:
+        np.savez(f, **found)
+    tmp.rename(path)
+    return f"{found['logits'].shape[1]:,} forest px, {int(found['fallback'].sum()):,} by the fallback model"
+
+
+# --- Forest quantiles ---------------------------------------------------------------------------
+
+
+def histogram_quantiles(histogram: np.ndarray) -> np.ndarray:
+    """The logits at `QUANTILE_PCT` of one species, never decreasing."""
+    edges = np.linspace(*LOGIT_RANGE, N_LOGIT_BINS + 1)
+    share = np.r_[0.0, np.cumsum(histogram)] / histogram.sum()
+    share[-1] = 1.0
+    wanted = QUANTILE_PCT / 100.0
+    # The first bin whose end reaches each share. It is never empty, so the logit can be read off inside it
+    end = np.maximum(np.searchsorted(share, wanted, side="left"), np.flatnonzero(histogram)[0] + 1)
+    end = np.minimum(end, np.flatnonzero(histogram)[-1] + 1)
+    inside = np.clip((wanted - share[end - 1]) / (share[end] - share[end - 1]), 0.0, 1.0)
+    return edges[end - 1] + inside * (edges[end] - edges[end - 1])
+
+
+def write_quantiles() -> dict:
+    blocks = published_blocks()
+    shape = (len(TARGET_SPECIES), N_LOGIT_BINS)
+    primary, fallback = np.zeros(shape), np.zeros(shape)
+    area, n_pixels, n_fallback, n_sample = np.zeros(2), 0, 0, 0
+    for tile in blocks:
+        with np.load(logits_path(tile)) as z:
+            primary += z["histogram"]
+            fallback += z["fallback_histogram"]
+            area += z["fallback_area"]
+            n_sample += int(z["fallback_sample"])
+            n_pixels, n_fallback = n_pixels + len(z["fallback"]), n_fallback + int(z["fallback"].sum())
+
+    def table(histograms: np.ndarray) -> dict[str, list[float]]:
+        return {
+            sp.slug: histogram_quantiles(h).round(6).tolist() for sp, h in zip(TARGET_SPECIES, histograms, strict=True)
+        }
+
+    out = {
+        "model_version": "v3.0",
+        "map_year": MAP_YEAR,
+        "logits": logits_dir().name,
+        "weight": "cos2(latitude) per z11 forest pixel",
+        "n_forest_pixels": n_pixels,
+        "n_fallback_pixels": n_fallback,
+        "fallback_share_of_pixels": n_fallback / n_pixels,
+        "fallback_share_of_area": float(area[0] / area[1]),
+        "n_fallback_sample_pixels": n_sample,
+        "pct": QUANTILE_PCT.round(1).tolist(),
+        "A3": table(primary),
+        "A1": table(fallback),
+    }
+    tmp = QUANTILES_PATH.with_suffix(".part")
+    tmp.write_text(json.dumps(out, separators=(",", ":"), allow_nan=False))
+    tmp.replace(QUANTILES_PATH)
+    print(f"[tiles] {n_pixels:,} forest pixels, {n_fallback:,} by the fallback model ({n_fallback / n_pixels:.3%} of the "
+          f"pixels, {area[0] / area[1]:.3%} of the area). A1 quantiles from {n_sample:,} pixels")
+    return out
+
+
+# --- Pass 2: habitat bytes ----------------------------------------------------------------------
+
+
+def habitat_bytes(
+    logits: np.ndarray, fallback: np.ndarray, recent_cut: np.ndarray, primary_q: np.ndarray, fallback_q: np.ndarray
+) -> np.ndarray:
+    """Habitat byte 1..255 of one species: the pixel's percentile among Norway's forest x 2.55, 0 is no forest."""
+    pct = np.interp(logits.astype(np.float64), primary_q, QUANTILE_PCT)
+    pct[fallback] = np.interp(logits[fallback].astype(np.float64), fallback_q, QUANTILE_PCT)
+    pct = np.where(recent_cut, pct * RECENT_CUT_FACTOR, pct)
+    return np.clip(np.round(pct * 2.55), 1, 255).astype(np.uint8)
+
+
+@lru_cache(maxsize=1)
+def _quantiles() -> dict:
+    found = json.loads(QUANTILES_PATH.read_text())
+    if found["logits"] != logits_dir().name:
+        raise RuntimeError("the forest quantiles belong to other logits, run `quantiles` again")
+    return found
+
+
+def habitat_rasters(tile: mercantile.Tile) -> tuple[dict[str, np.ndarray], np.ndarray]:
+    """RGBA image per habitat archive at z11, and the forest mask."""
+    alpha, quantiles = archive_block(META_PATH, tile)[..., 3], _quantiles()
+    forest = alpha > 0
+    recent_cut = alpha[forest] == ALPHA_RECENT_CUT
+    with np.load(logits_path(tile)) as z:
+        logits, fallback = z["logits"], z["fallback"]
+    images = []
+    for k, sp in enumerate(TARGET_SPECIES):
+        q = (np.array(quantiles[arm][sp.slug]) for arm in ("A3", "A1"))
+        images.append(spread(forest, habitat_bytes(logits[k], fallback, recent_cut, *q)))
+    return dict(zip(HABITAT_ARCHIVES, pack_habitat_groups(images), strict=True)), forest
 
 
 # --- Overviews ----------------------------------------------------------------------------------
@@ -539,7 +742,7 @@ def encode_png(rgba: np.ndarray) -> bytes:
 
 @lru_cache(maxsize=1)
 def block_dir() -> Path:
-    digest = hashlib.sha1(f"{BLOCK_VERSION}".encode() + MODEL_PATH.read_bytes() + CALIBRATION.read_bytes()).hexdigest()
+    digest = hashlib.sha1(logits_dir().name.encode() + QUANTILES_PATH.read_bytes()).hexdigest()
     return grid.CACHE_DIR / f"blocks_{digest[:10]}"
 
 
@@ -547,11 +750,10 @@ def block_path(tile: mercantile.Tile) -> Path:
     return block_dir() / f"{tile.z}_{tile.x}_{tile.y}.zip"
 
 
-def build_block(tile: mercantile.Tile) -> tuple[int, int]:
-    """Score one block and save it. Returns (forest px, tiles)."""
-    found = block_rasters(tile)
-    n_tiles = write_block(block_path(tile), tile, found)
-    return (0 if found is None else int(found[1].sum())), n_tiles
+def build_block(tile: mercantile.Tile) -> str:
+    rasters, forest = habitat_rasters(tile)
+    n_tiles = write_block(block_path(tile), tile, (rasters, forest, forest))
+    return f"{n_tiles} tiles, {block_path(tile).stat().st_size / 1e6:.1f} MB"
 
 
 def write_block(
@@ -587,40 +789,28 @@ def write_block(
     return n_tiles
 
 
-def national_blocks() -> list[mercantile.Tile]:
-    """All z8 tiles with Norwegian land, by the 100 m land mask."""
-    pts = grid._land_points()[::5]
-    x, y = Transformer.from_crs("EPSG:25833", "EPSG:3857", always_xy=True).transform(pts[:, 0], pts[:, 1])
-    span = 2 * MERC_HALF / (1 << BLOCK_ZOOM)
-    keys = np.unique(np.column_stack([(x + MERC_HALF) // span, (MERC_HALF - y) // span]).astype(int), axis=0)
-    return [mercantile.Tile(int(a), int(b), BLOCK_ZOOM) for a, b in keys]
-
-
-def build_blocks(only: list[str] | None = None, workers: int = 8) -> None:
+def for_every_block(
+    what: str, work: Callable[[mercantile.Tile], str], path: Callable[[mercantile.Tile], Path],
+    only: list[str] | None, workers: int,
+) -> None:
+    """Run `work` on the blocks in `only`, or else on all whose `path` does not exist yet."""
     if only:
         tiles = [mercantile.Tile(int(x), int(y), int(z)) for z, x, y in (s.split("/") for s in only)]
     else:
-        tiles = [t for t in national_blocks() if not block_path(t).exists()]
-    print(f"[tiles] building {len(tiles)} blocks", flush=True)
-    started, waiting = time.time(), []
+        tiles = [t for t in published_blocks() if not path(t).exists()]
+    print(f"[tiles] {what}: {len(tiles)} blocks", flush=True)
+    started = time.time()
     with ProcessPoolExecutor(min(workers, max(len(tiles), 1))) as pool:
-        futures = {pool.submit(build_block, t): t for t in tiles}
+        futures = {pool.submit(work, t): t for t in tiles}
         for i, fut in enumerate(as_completed(futures), 1):
             t = futures[fut]
-            if isinstance(fut.exception(), SourceMissing):
-                waiting.append(t)
-                continue
-            pixels, count = fut.result()
-            size = block_path(t).stat().st_size / 1e6
-            print(f"[tiles] {i}/{len(tiles)} {t.z}/{t.x}/{t.y}: {pixels:,} forest px, {count} tiles, {size:.1f} MB, "
-                  f"{time.time() - started:.0f} s", flush=True)
-    print(f"[tiles] {len(tiles) - len(waiting)} blocks built, {len(waiting)} still lack source data", flush=True)
+            print(f"[tiles] {what} {i}/{len(tiles)} {t.z}/{t.x}/{t.y}: {fut.result()}, {time.time() - started:.0f} s", flush=True)
 
 
 # --- Archives -----------------------------------------------------------------------------------
 
 
-def _pack_archive(name: str, paths: list[Path]) -> tuple[str, dict[int, int], int]:
+def _pack_archive(name: str, paths: list[Path], out_dir: Path | None = None) -> tuple[str, dict[int, int], int]:
     where: dict[tuple[int, int, int], Path] = {}
     merged: dict[tuple[int, int, int], np.ndarray] = {}
     for path in paths:
@@ -639,7 +829,7 @@ def _pack_archive(name: str, paths: list[Path]) -> tuple[str, dict[int, int], in
                     r, c = by % per_tile * n, bx % per_tile * n
                     canvas[r:r + n, c:c + n] = image
 
-    out = OUT_DIR / f"{name}.pmtiles"
+    out = (out_dir or OUT_DIR) / f"{name}.pmtiles"
     tmp = out.with_suffix(".part")
     counts: dict[int, int] = {}
     with tmp.open("wb") as f:
@@ -688,16 +878,23 @@ def archive_channels(name: str) -> dict[str, str]:
     }[name]
 
 
-def pack(names: tuple[str, ...] = BLOCK_ARCHIVES) -> dict:
-    missing = [t for t in national_blocks() if not block_path(t).exists()]
+def pack(out_dir: Path = STAGING_DIR) -> dict:
+    """The habitat archives. They must hold exactly the tiles of the published `site_meta`."""
+    paths = [block_path(t) for t in published_blocks()]
+    missing = [p.stem for p in paths if not p.exists()]
     if missing:
         raise RuntimeError(f"{len(missing)} blocks are not built yet, for example {missing[0]}")
-    paths = [block_path(t) for t in national_blocks()]
+    out_dir.mkdir(parents=True, exist_ok=True)
     stats: dict = {}
-    with ProcessPoolExecutor(len(names)) as pool:
-        for name, counts, size in pool.map(_pack_archive, names, [paths] * len(names)):
+    n = len(HABITAT_ARCHIVES)
+    with ProcessPoolExecutor(n) as pool:
+        for name, counts, size in pool.map(_pack_archive, HABITAT_ARCHIVES, [paths] * n, [out_dir] * n):
             stats[name] = {"bytes": size, "tiles": {str(z): counts[z] for z in sorted(counts)}}
             print(f"[tiles] {name}.pmtiles {size / 1e6:.1f} MB, tiles per zoom {stats[name]['tiles']}", flush=True)
+    wanted = tile_ids(META_PATH)
+    for name in HABITAT_ARCHIVES:
+        if tile_ids(out_dir / f"{name}.pmtiles") != wanted:
+            raise RuntimeError(f"{name} and site_meta do not hold the same tiles")
     print(f"[tiles] total {sum(s['bytes'] for s in stats.values()) / 1e9:.2f} GB")
     return stats
 
@@ -705,19 +902,24 @@ def pack(names: tuple[str, ...] = BLOCK_ARCHIVES) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("calibrate")
-    p = sub.add_parser("blocks")
-    p.add_argument("--only", nargs="+", help="z/x/y of z8 blocks to rebuild")
-    p.add_argument("--workers", type=int, default=8, help="each needs about 2 GB")
-    p = sub.add_parser("pack")
-    p.add_argument("--habitat-only", action="store_true", help="leave the site archives as they are")
+    sub.add_parser("calibrate", help="depth to water for ground deeper than 1 m")
+    for name, text in (("score", "pass 1: raw logits"), ("blocks", "pass 2: percentiles and tiles")):
+        p = sub.add_parser(name, help=text)
+        p.add_argument("--only", nargs="+", help="z/x/y of z8 blocks to do again")
+        p.add_argument("--workers", type=int, default=10, help="each needs up to 4 GB")
+    sub.add_parser("quantiles", help="area-weighted forest quantiles from pass 1")
+    sub.add_parser("pack", help="write the archives")
     args = parser.parse_args()
     if args.cmd == "calibrate":
         calibrate_dtw()
+    elif args.cmd == "score":
+        for_every_block("score", score_block, logits_path, args.only, args.workers)
+    elif args.cmd == "quantiles":
+        write_quantiles()
     elif args.cmd == "blocks":
-        build_blocks(args.only, args.workers)
+        for_every_block("blocks", build_block, block_path, args.only, args.workers)
     else:
-        pack(HABITAT_ARCHIVES if args.habitat_only else BLOCK_ARCHIVES)
+        pack()
 
 
 if __name__ == "__main__":

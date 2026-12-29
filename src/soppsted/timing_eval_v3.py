@@ -41,15 +41,26 @@ from soppsted.config import (
     NORTH_VALIDATION_MIN_FINDS,
     NORTH_VALIDATION_MIN_LAT,
     OUTPUT_DIR,
+    PROCESSED_DIR,
     ROOT_DIR,
     TARGET_SPECIES,
 )
-from soppsted.hydrology import bucket_state, compute_hydrology_features
-from soppsted.model_v2 import LAPSE_SOURCES, TIMING_V2_FEATURES, _json_safe, load_v2_bundle
-from soppsted.national_timing_export import MULT_SCALE, WEATHER_FEATURES
-from soppsted.national_timing_export import multipliers as v2_multipliers
+from soppsted.hydrology import (
+    bucket_state,
+    compute_hydrology_features,
+    physiological_season_gate,
+)
+from soppsted.model_v2 import (
+    LAPSE_SOURCES,
+    SPECIES_TO_IDX,
+    TIMING_V2_FEATURES,
+    _json_safe,
+    _logit,
+    load_v2_bundle,
+)
 
 DATASETS = OUTPUT_DIR / "datasets_v3"
+WEATHER_FEATURES = PROCESSED_DIR / "national" / "weather" / "nve_national_features_2016_2026.parquet"  # v2's
 REPORT_PATH = OUTPUT_DIR / "norway_v3" / "timing_report_v3.json"
 BUNDLE_PATH = MODELS_DIR / "timing_v3_bundle.pkl"
 
@@ -306,6 +317,25 @@ def v3_distribution(bundle: dict) -> dict:
     return {"overall": _overall(per_species), "per_species": per_species}
 
 
+def v2_multipliers(bundle: dict, weather: pd.DataFrame) -> np.ndarray:
+    """Fruiting relative to normal by the v2 model, float [species][class][row of `weather`]."""
+    base = weather.copy()
+    # The grid is per weather cell, so temperatures are at the cell's own elevation
+    for lapse, source in LAPSE_SOURCES.items():
+        base[lapse] = base[source]
+    out = np.empty((len(TARGET_SPECIES), tv.N_CLASSES, len(base)), dtype=np.float64)
+    for s, sp in enumerate(TARGET_SPECIES):
+        gate = physiological_season_gate(
+            base["tm_lapse_14d"].to_numpy(), base["frost_days_14d"].to_numpy(), base["snow_swe"].to_numpy(),
+            base["doy"].to_numpy(), sp.season_start_doy, sp.season_end_doy,
+        )
+        for mc in range(tv.N_CLASSES):
+            x = base.assign(species_idx=SPECIES_TO_IDX[sp.slug], moisture_class=mc)[TIMING_V2_FEATURES]
+            logit = _logit(bundle["timing_model"].predict_proba(x)[:, 1])
+            out[s, mc] = np.clip(np.exp(logit - bundle["in_season_baselines"][sp.slug]) * gate, 0.0, tv.MULT_MAX)
+    return out
+
+
 def v2_distribution(bundle: dict, weather: pd.DataFrame, step: int = V2_DAY_STEP) -> dict:
     """The same shares for the published v2 model, on every `step`-th day."""
     first, last = tv.SEASON_START.min(), tv.SEASON_END.max()
@@ -327,7 +357,7 @@ def v2_distribution(bundle: dict, weather: pd.DataFrame, step: int = V2_DAY_STEP
 
 def to_bytes(mult: np.ndarray) -> np.ndarray:
     """As `encode_grid` stores them, but wide enough to subtract."""
-    return np.round(np.clip(mult, 0.0, 255.0 / MULT_SCALE) * MULT_SCALE).astype(np.int16)
+    return np.round(np.clip(mult, 0.0, 255.0 / tv.MULT_SCALE) * tv.MULT_SCALE).astype(np.int16)
 
 
 def live_parity(
