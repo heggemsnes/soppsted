@@ -14,14 +14,53 @@ What it adds to raw weather:
   * Days since local autumn cooling threshold (<14 C and <10 C rolling 10d mean)
   * Site-normalized anomalies: `humus_water_z`, `root_water_z`, `rr_21d_pct`
   * Prior-year summer carbon-reserve proxy (`prev_yr_summer_wb`, `prev_yr_summer_gdd`)
+- The v3 timing columns (`V3_WEATHER_COLUMNS`), and climate normals frozen over 2016-2025. With frozen normals
+  every column on day t depends on days <= t only, and a short live series gives the same values as the full history.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
+from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
+
+NORMAL_REF_YEARS = (2016, 2025)
+
+V3_WEATHER_COLUMNS = (
+    "liq_26d", "liq_60d_z", "cool_trigger", "cool_trigger_lag_7_21", "host_c_6_18d",
+    "mjj_tm_z", "mjj_wb_z", "jj_liq_z", "aug_liq_z", "root_min_since_jun1",
+)
+
+# PET over 13 days below this (mm) is no demand at all: `host_c_6_18d` goes to 0 instead of dividing noise by noise
+MIN_HOST_PET_MM = 0.1
+
+
+@dataclass(frozen=True)
+class SeasonWindow:
+    """A calendar window whose running mean or sum is compared with the same days in the reference years."""
+
+    start: tuple[int, int]  # month, day
+    end: tuple[int, int]
+    mean: bool  # running mean, otherwise running sum
+    min_sd: float
+
+    @property
+    def n_days(self) -> int:
+        return (pd.Timestamp(2001, *self.end) - pd.Timestamp(2001, *self.start)).days + 1
+
+
+SEASON_WINDOWS = {
+    "mjj_tm": SeasonWindow((5, 1), (7, 31), mean=True, min_sd=0.5),
+    "mjj_wb": SeasonWindow((5, 1), (7, 31), mean=False, min_sd=10.0),
+    "jj_liq": SeasonWindow((6, 1), (7, 31), mean=False, min_sd=10.0),
+    "aug_liq": SeasonWindow((8, 1), (8, 31), mean=False, min_sd=10.0),
+}
+
+# One cell's normals: the scalar names of `weather_cell_normals.json`, plus one array per day of each season window
+CellNormals = dict[str, float | np.ndarray]
 
 
 def astronomic_photoperiod_and_ra(lat_deg: np.ndarray, doy: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -57,6 +96,9 @@ def run_soil_bucket_series(
     ra: np.ndarray,
     humus_cap: float = 22.0,
     root_cap: float = 120.0,
+    snow_start: float = 0.0,
+    humus_start: float = 0.75,
+    root_start: float = 0.75,
 ) -> dict[str, np.ndarray]:
     """Run a deterministic daily 2-layer snow + humus + root-zone water balance model.
 
@@ -66,6 +108,7 @@ def run_soil_bucket_series(
     - Top humus/moss layer (22 mm): fills first from rain+melt, drains overflow to root zone,
       loses ~65% of actual ET first -> directly tracks surface moss/mycelium moisture!
     - Root-zone layer (120 mm): receives humus overflow, loses remaining ET + slow drainage.
+    - `snow_start` (mm), `humus_start` and `root_start` (share of capacity): the state before the first day.
     """
     n = len(rr)
     rr_c = np.nan_to_num(rr, nan=0.0).astype(np.float64)
@@ -82,9 +125,9 @@ def run_soil_bucket_series(
     aet = np.zeros(n, dtype=np.float32)
     liq_in = np.zeros(n, dtype=np.float32)
 
-    s_cur = 0.0
-    h_cur = humus_cap * 0.75
-    r_cur = root_cap * 0.75
+    s_cur = snow_start
+    h_cur = humus_cap * humus_start
+    r_cur = root_cap * root_start
 
     for i in range(n):
         t = tm_c[i]
@@ -139,12 +182,169 @@ def run_soil_bucket_series(
     }
 
 
-def compute_climate_relative_weather_features(weather_df: pd.DataFrame) -> pd.DataFrame:
+def _season_to_date(g: pd.DataFrame, window: SeasonWindow, daily: pd.Series) -> tuple[np.ndarray, np.ndarray]:
+    """(running mean or sum, day number in the window) for one cell.
+
+    The day number is -1 before the window opens. After it closes, both stay at the last day's value until New Year.
+    The value is NaN in a year where the series starts after the window opened, since the start is then unknown.
+    """
+    start = pd.to_datetime({"year": g["year"], "month": window.start[0], "day": window.start[1]})
+    since = (g["date"] - start).dt.days
+    inside = since.between(0, window.n_days - 1) & daily.notna()
+    value = daily.astype(np.float64).where(inside, 0.0).groupby(g["year"], sort=False).cumsum()
+    if window.mean:
+        value = value / inside.groupby(g["year"], sort=False).cumsum().clip(lower=1)
+    cut_off = since.groupby(g["year"], sort=False).transform("first") > 0
+    return value.mask(cut_off).to_numpy(), since.clip(-1, window.n_days - 1).to_numpy()
+
+
+def _window_series(g: pd.DataFrame) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    daily = {"mjj_tm": g["tm"], "mjj_wb": g["liq_in"] - g["pet_oudin"], "jj_liq": g["liq_in"], "aug_liq": g["liq_in"]}
+    return {name: _season_to_date(g, window, daily[name]) for name, window in SEASON_WINDOWS.items()}
+
+
+def _fit_v3_normals(
+    g: pd.DataFrame, windows: dict[str, tuple[np.ndarray, np.ndarray]], liq_60d: pd.Series, ref_years: tuple[int, int]
+) -> CellNormals:
+    """Normals for the v3 anomaly columns from the reference years this cell covers in full.
+
+    Empty with fewer than two such years: there is then nothing to compare with.
+    """
+    days = g[g["year"].between(*ref_years)].groupby("year")["doy"].count()
+    years = days.index[days >= 365]
+    if len(years) < 2:
+        return {}
+    in_ref = g["year"].isin(years).to_numpy()
+    autumn = liq_60d[in_ref & g["doy"].between(182, 305).to_numpy()]
+    out: CellNormals = {"liq_60d_mean": float(autumn.mean()), "liq_60d_sd": max(float(autumn.std()), 10.0)}
+    doy_year = g["year"].to_numpy()
+    for name, window in SEASON_WINDOWS.items():
+        value, day = windows[name]
+        # The last day number repeats after the window has closed; the first row that has it is the window's last day
+        by_year = np.stack([
+            value[(doy_year == y) & (day >= 0)][: window.n_days] for y in years
+        ])
+        out[f"{name}_mean"] = by_year.mean(axis=0)
+        out[f"{name}_sd"] = np.maximum(by_year.std(axis=0, ddof=1), window.min_sd)
+    return out
+
+
+def _add_v3_columns(g: pd.DataFrame, normals: CellNormals | None, ref_years: tuple[int, int]) -> None:
+    """Append `V3_WEATHER_COLUMNS` to one cell's daily table, in place."""
+    liq_60d = g["liq_in"].rolling(60, min_periods=1).sum()
+    windows = _window_series(g)
+    if normals is None:
+        normals = _fit_v3_normals(g, windows, liq_60d, ref_years)
+
+    g["liq_26d"] = g["liq_in"].rolling(26, min_periods=1).sum()
+    g["liq_60d_z"] = (liq_60d - normals.get("liq_60d_mean", np.nan)) / normals.get("liq_60d_sd", np.nan)
+
+    # Days t-28..t-15 against days t-6..t, times the humus moisture that lets a cooling start fruiting
+    cooling = g["tm"].rolling(14, min_periods=1).mean().shift(15) - g["tm_7d"]
+    g["cool_trigger"] = cooling.clip(lower=0.0) * g["humus_14d"]
+    g["cool_trigger_lag_7_21"] = g["cool_trigger"].rolling(15, min_periods=1).mean().shift(7)
+
+    # Transpiration the host trees managed, of what the weather asked for, days t-18..t-6
+    aet = g["aet_bucket"].rolling(13, min_periods=1).sum().shift(6)
+    pet = g["pet_oudin"].rolling(13, min_periods=1).sum().shift(6)
+    g["host_c_6_18d"] = (aet / pet.clip(lower=MIN_HOST_PET_MM)).clip(0.0, 1.0)
+
+    for name in SEASON_WINDOWS:
+        value, day = windows[name]
+        if f"{name}_mean" in normals:
+            mean, sd = np.asarray(normals[f"{name}_mean"]), np.asarray(normals[f"{name}_sd"])
+            z = (value - mean[day]) / sd[day]
+        else:
+            z = np.full(len(g), np.nan)
+        g[f"{name}_z"] = np.where(day < 0, 0.0, z)
+
+    # Before 1 June: today's value, so the column has no gap and no jump when the window opens
+    june = (g["date"] >= pd.to_datetime({"year": g["year"], "month": 6, "day": 1})).to_numpy()
+    since_june = g["root_pct"].where(june).groupby(g["year"], sort=False).cummin()
+    cut_off = (g["doy"].groupby(g["year"], sort=False).transform("first") > 153).to_numpy()
+    g["root_min_since_jun1"] = np.where(june, since_june.mask(cut_off), g["root_pct"])
+
+    for c in V3_WEATHER_COLUMNS:
+        g[c] = g[c].astype(np.float32)
+
+
+def normals_by_cell(normals: Mapping) -> dict[int, CellNormals]:
+    """Normals keyed by `cell_id`, from `fit_cell_weather_normals` or the contents of `weather_cell_normals.json`.
+
+    The JSON file has no season windows, so with it the v3 anomaly columns are NaN.
+    """
+    if "cells" in normals:
+        return {int(c["cell_id"]): c for c in normals["cells"]}
+    return {int(k): v for k, v in normals.items()}
+
+
+def fit_cell_weather_normals(
+    weather_df: pd.DataFrame, ref_years: tuple[int, int] = NORMAL_REF_YEARS
+) -> dict[int, CellNormals]:
+    """Climate normals per weather cell over `ref_years` (both included), to freeze and pass on as `normals`.
+
+    Takes raw daily weather or a table that already has the bucket features. The scalars have the names and the
+    definitions (July-October mean and floored standard deviation) of `weather_cell_normals.json`.
+    """
+    feat = weather_df
+    if not {"liq_in", "pet_oudin", "humus_14d", "root_28d", "gdd_season"} <= set(weather_df.columns):
+        feat = compute_climate_relative_weather_features(weather_df)
+    need = ["cell_id", "date", "year", "doy", "rr", "tm", "liq_in", "pet_oudin", "humus_14d", "root_28d", "rr_21d",
+            "tm_14d", "gdd_season"]
+    feat = feat[need].sort_values(["cell_id", "date"])
+    n_years = ref_years[1] - ref_years[0] + 1
+
+    out: dict[int, CellNormals] = {}
+    for cid, g in feat.groupby("cell_id", sort=True):
+        ref = g[g["year"].between(*ref_years)]
+        days = ref.groupby("year")["doy"].count()
+        if len(days) < n_years or days.min() < 365:
+            raise ValueError(f"cell {cid} does not cover every day of {ref_years[0]}-{ref_years[1]}")
+        autumn = ref[ref["doy"].between(182, 305)]
+        cell: CellNormals = {
+            "cell_gdd_normal": max(float(ref.groupby("year")["gdd_season"].max().median()), 400.0),
+            "cell_annual_rr_normal": float(ref.groupby("year")["rr"].sum().median()),
+        }
+        for column, min_sd in (("humus_14d", 5.0), ("root_28d", 5.0), ("rr_21d", 10.0), ("tm_14d", 2.0)):
+            cell[f"{column}_mean"] = float(autumn[column].mean())
+            cell[f"{column}_sd"] = max(float(autumn[column].std()), min_sd)
+        liq_60d = g["liq_in"].rolling(60, min_periods=1).sum()
+        out[int(cid)] = cell | _fit_v3_normals(g, _window_series(g), liq_60d, ref_years)
+    return out
+
+
+def bucket_state(features: pd.DataFrame, day: str | pd.Timestamp) -> pd.DataFrame:
+    """Snow, soil moisture and growing degree days at the end of `day`, one row per cell.
+
+    Pass it as `initial_state` with a series that starts the day after.
+    """
+    rows = features[features["date"] == pd.Timestamp(day)]
+    return rows.set_index("cell_id")[["date", "snow_swe", "humus_pct", "root_pct", "gdd_season"]]
+
+
+def compute_hydrology_features(
+    weather_df: pd.DataFrame, normals: Mapping | None = None, initial_state: pd.DataFrame | None = None
+) -> pd.DataFrame:
+    """The v3 name for `compute_climate_relative_weather_features`."""
+    return compute_climate_relative_weather_features(weather_df, normals=normals, initial_state=initial_state)
+
+
+def compute_climate_relative_weather_features(
+    weather_df: pd.DataFrame, normals: Mapping | None = None, initial_state: pd.DataFrame | None = None
+) -> pd.DataFrame:
     """Compute unified 2-layer soil-water bucket + climate-relative phenology per weather cell.
 
     Expects columns: `cell_id`, `date`, `lat`, `rr`, `tm` (and optionally `gwb_sssrel`, `gwb_eva`).
     Works identically across all of Norway and seamlessly across hindcast + 9-day forecast!
+
+    `normals` (from `fit_cell_weather_normals`) fixes what every anomaly column is compared with. Without it the v2
+    columns use the whole series, future days included, as v2 was trained; the v3 columns use the series' own
+    2016-2025, and are NaN when it does not hold two full years of them.
+
+    A series shorter than the full history needs `normals`, an `initial_state` (from `bucket_state`), a start on
+    1 May or earlier, and 60 days before the first day that is used.
     """
+    frozen = None if normals is None else normals_by_cell(normals)
     df = weather_df.sort_values(["cell_id", "date"]).copy()
     df["date"] = pd.to_datetime(df["date"])
     df["year"] = df["date"].dt.year.astype(np.int32)
@@ -165,8 +365,19 @@ def compute_climate_relative_weather_features(weather_df: pd.DataFrame) -> pd.Da
     parts = []
     for cid, grp in df.groupby("cell_id", sort=False):
         g = grp.copy()
+        if frozen is not None and int(cid) not in frozen:
+            raise KeyError(f"no climate normals for weather cell {cid}")
+        norm = None if frozen is None else frozen[int(cid)]
+        state = None if initial_state is None else initial_state.loc[cid]
+        if state is not None and g["date"].iloc[0] - state["date"] != pd.Timedelta(days=1):
+            raise ValueError(f"cell {cid}: the state is from {state['date']}, but the series starts {g['date'].iloc[0]}")
+        start = {} if state is None else {
+            "snow_start": float(state["snow_swe"]),
+            "humus_start": float(state["humus_pct"]) / 100.0,
+            "root_start": float(state["root_pct"]) / 100.0,
+        }
         res = run_soil_bucket_series(
-            g["rr"].to_numpy(), g["tm"].to_numpy(), g["_ra"].to_numpy()
+            g["rr"].to_numpy(), g["tm"].to_numpy(), g["_ra"].to_numpy(), **start
         )
         for c, arr in res.items():
             g[c] = arr
@@ -206,6 +417,8 @@ def compute_climate_relative_weather_features(weather_df: pd.DataFrame) -> pd.Da
         # Cumulative GDD (> 5 C) within each year
         g["_gdd_day"] = np.maximum(g["tm"].fillna(0.0) - 5.0, 0.0).astype(np.float32)
         g["gdd_season"] = g.groupby("year", sort=False)["_gdd_day"].cumsum()
+        if state is not None:
+            g.loc[g["year"] == state["date"].year, "gdd_season"] += np.float32(state["gdd_season"])
 
         # Cell's own multi-year normal annual GDD (excludes incomplete forecast year if <300 days)
         yr_counts = g.groupby("year")["doy"].count()
@@ -215,6 +428,8 @@ def compute_climate_relative_weather_features(weather_df: pd.DataFrame) -> pd.Da
         else:
             annual_gdd_norm = max(float(g["gdd_season"].max()), 800.0)
         annual_gdd_norm = max(annual_gdd_norm, 400.0)
+        if norm is not None:
+            annual_gdd_norm = norm["cell_gdd_normal"]
         g["cell_gdd_normal"] = np.float32(annual_gdd_norm)
         g["gdd_rel_normal"] = (g["gdd_season"] / annual_gdd_norm).astype(np.float32)
 
@@ -252,6 +467,9 @@ def compute_climate_relative_weather_features(weather_df: pd.DataFrame) -> pd.Da
             t_mu, t_sd = float(sa["tm_14d"].mean()), max(float(sa["tm_14d"].std()), 2.0)
         else:
             h_mu, h_sd, r_mu, r_sd, p_mu, p_sd, t_mu, t_sd = 65.0, 18.0, 70.0, 15.0, 55.0, 30.0, 12.0, 4.0
+        if norm is not None:
+            h_mu, h_sd, r_mu, r_sd = (norm[k] for k in ("humus_14d_mean", "humus_14d_sd", "root_28d_mean", "root_28d_sd"))
+            p_mu, p_sd, t_mu, t_sd = (norm[k] for k in ("rr_21d_mean", "rr_21d_sd", "tm_14d_mean", "tm_14d_sd"))
 
         g["humus_14d_z"] = ((g["humus_14d"] - h_mu) / h_sd).astype(np.float32)
         g["root_28d_z"] = ((g["root_28d"] - r_mu) / r_sd).astype(np.float32)
@@ -276,6 +494,7 @@ def compute_climate_relative_weather_features(weather_df: pd.DataFrame) -> pd.Da
         for col in ("prev_yr_summer_wb", "prev_yr_summer_humus", "prev_yr_summer_gdd"):
             g[col] = g[col].fillna(g[col].median()).astype(np.float32)
 
+        _add_v3_columns(g, norm, NORMAL_REF_YEARS)
         g.drop(columns=["_ra", "_gdd_day"], inplace=True)
         parts.append(g)
 

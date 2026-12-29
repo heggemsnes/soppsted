@@ -21,7 +21,7 @@ dependencies = [
     "pyogrio>=0.13.0",
     "pyproj>=3.8.0",
     "rasterio>=1.5.2",
-    "scikit-learn>=1.10.0",
+    "scikit-learn>=1.10.0,<1.11",
     "scipy>=1.18.1",
     "shapely>=2.2.0",
 ]

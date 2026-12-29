@@ -1084,7 +1084,7 @@ requires-dist = [
     { name = "pyogrio", specifier = ">=0.13.0" },
     { name = "pyproj", specifier = ">=3.8.0" },
     { name = "rasterio", specifier = ">=1.5.2" },
-    { name = "scikit-learn", specifier = ">=1.10.0" },
+    { name = "scikit-learn", specifier = ">=1.10.0,<1.11" },
     { name = "scipy", specifier = ">=1.18.1" },
     { name = "shapely", specifier = ">=2.2.0" },
 ]
