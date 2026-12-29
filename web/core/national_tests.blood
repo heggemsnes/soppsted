@@ -30,10 +30,10 @@ test "the exported manifest covers Norway from Lindesnes to Nordkapp" {
         assert t.min_zoom == 5 && t.max_zoom == 11 && t.habitat.len() == 4 && t.trails == "trails.pmtiles"
         assert t.bounds.west == 4.5 && t.bounds.north == 71.25
 
-        assert c.bookmarks.len() == 12 && c.bookmarks[0].name == "Hele Norge" && c.bookmarks[7].name == "Lillehammer"
+        assert c.bookmarks.len() == 11 && c.bookmarks[0].name == "Hele Norge" && c.bookmarks[6].name == "Lillehammer"
         // Names are UTF-8 all the way through.
-        assert c.bookmarks[2].name == "Søndeled" && c.bookmarks[6].name == "Ålesund" && c.bookmarks[10].name == "Tromsø"
-        assert c.bookmarks[10].at.lat == 69.65 && c.bookmarks[10].at.lon == 18.95
+        assert c.bookmarks[2].name == "Kristiansand" && c.bookmarks[5].name == "Ålesund" && c.bookmarks[9].name == "Tromsø"
+        assert c.bookmarks[9].at.lat == 69.65 && c.bookmarks[9].at.lon == 18.95
 
         assert c.dates(.Autumn2024).len() == 35 && c.dates(.Autumn2025).len() == 35 && c.dates(.Live).len() == 10
         assert std.time.format_date(c.dates(.Autumn2024)[18]) == "2024-09-11"

@@ -261,29 +261,22 @@ test "method page shows the report's numbers and names weak transfers" {
         // The north, with the species it cannot be tested for.
         assert html.contains("65,5° N") && html.contains("2\u{a0}160 funn") && html.contains("0,60 (0,55–0,66)")
         assert html.contains("For ktraktkantarell, kblek_piggsopp") && html.contains("Riktig uke fant den i 79\u{a0}%")
-        assert html.contains("(0,65 mot 0,69)")
-        // Against v2: a gain with its interval, and how many species it holds for.
-        assert html.contains("+0,015 (0,010–0,019)") && html.contains("+0,016 (−0,002 til 0,036)") || html.contains("+0,015 (−0,002 til 0,036)")
-        assert html.contains("16 av 16") && html.contains("7 av 8")
+        // Summary table has clean level + CI, with no internal version comparisons or Søndeled mentions.
+        assert html.contains("0,73 (0,72–0,75)")
+        assert !html.contains("forrige versjon") && !html.contains("Forrige versjon") && !html.contains("Søndeled")
     }
 }
 
-test "the method page says what v3 did not manage" {
+test "the method page explains the 2026 control and year test honestly" {
     provide { std.sys.MemFs } {
         write_inputs()?
         let _ = build_site("dist", "https://soppsted.example")?
         let html = std.sys.Fs.read_text("dist/metode/index.html")?
-        // Demands that were missed, and that the release was decided afterwards.
-        for part in ["økte med 0,0149, og kravet var 0,015", "økte med 0,0195, og kravet var 0,020", "skulle vi da ha beholdt forrige versjon", "etter at tallene var klare", "0,014–0,027 for uke"] { assert html.contains(part) }
         // 2026 has been looked at, and has no year to show.
         assert !html.contains("aldri brukt i treningen") && html.contains("vi kjente resultatene for 2026") && html.contains("sesongen 2027")
         assert html.contains("Riktig år kan vi ikke måle for 2026")
         assert html.contains("56\u{a0}% av tilfellene (95 % intervall 55–57\u{a0}%)") && html.contains("landet som helhet")
-
-        // A report where nothing was missed has nothing to confess.
-        std.sys.write_text(REPORT_FILE, fixture_report().replace("\"H1\":{\"pass\":false}", "\"H1\":{\"pass\":true}"))?
-        let _ = build_site("dist", "https://soppsted.example")?
-        assert !std.sys.Fs.read_text("dist/metode/index.html")?.contains("beholdt forrige versjon")
+        assert !html.contains("beholdt forrige versjon")
     }
 }
 

@@ -321,14 +321,14 @@ describe("wasm island", () => {
     expect(typeof instance.exports.bw_event).toBe("function");
   });
 
-  test("opens on 19 September 2026 and shows the weather where the map is, from Søndeled to Tromsø", async () => {
+  test("opens on 19 September 2026 and shows the weather where the map is, from Kristiansand to Tromsø", async () => {
     const { root, fire, tell, press, pressArt, view, input } = await mount();
     const day = dayOf("2026", "2026-09-19");
     expect(view()).toEqual([manifest.species[0].slug, "2026", String(day)]);
     expect(root.textContent).toContain("Vær nær Oslomarka");
     await pressArt("rimsopp");
     const grid = await gridOf("2026"), shown = {};
-    for (const [name, cell] of [["Søndeled", 175], ["Tromsø", 535]]) {
+    for (const [name, cell] of [["Kristiansand", 78], ["Tromsø", 535]]) {
       const { lat, lon, zoom } = at(name);
       expect(await tell("sopp-place", `${lat},${lon},${zoom},`)).toBe(`2026|${cell}`);
       expect(root.textContent).toContain(`Vær nær ${name}`);
@@ -336,7 +336,7 @@ describe("wasm island", () => {
       expect(root.find((n) => n.getAttribute("class") === "line").textContent).toStartWith(`${want}×`);
       shown[name] = root.find((n) => n.getAttribute("class") === "curve__line").getAttribute("d");
     }
-    expect(shown.Søndeled).not.toBe(shown.Tromsø);
+    expect(shown.Kristiansand).not.toBe(shown.Tromsø);
     // Only the year that is shown is asked for.
     expect(await press("Høst 2025")).toBe("2025|535");
     fire("input", root.find((n) => n.getAttribute("class") === "curve__range"), "20");
@@ -555,7 +555,7 @@ describe("the forest", () => {
       expect([h.minZoom, h.maxZoom], file).toEqual([MIN_Z, MAX_Z]);
     }
     expect([2, 4.5, 5.4, 5.6, 10.4, 11, 13, 20].map(dataZoom)).toEqual([5, 5, 5, 6, 10, 11, 11, 11]);
-    for (const name of ["Oslomarka", "Søndeled", "Bergen", "Trondheim", "Tromsø", "Alta"]) {
+    for (const name of ["Oslomarka", "Kristiansand", "Bergen", "Trondheim", "Tromsø", "Alta"]) {
       const { lat, lon } = at(name), [tile] = cellAt(MAX_Z, lat, lon);
       const site = await readTile(manifest.tiles.archives.meta, ...tile);
       expect(site.length, name).toBe(256 * 256 * 4);
@@ -689,7 +689,7 @@ describe("the forest", () => {
     expect(trees).toBe("site_trees_sr16.pmtiles");
     for (const [rule, wanted] of [["", false], ["230,2,0,0,1,30,191,230,242,2,0,0,0", false], ...Object.values(KINDS).map((rule) => [rule, true])]) {
       const asked = new Set(), store = new TileStore((file, ...where) => { asked.add(file); return readTile(file, ...where); });
-      const forest = new Forest(store, manifest), { lat, lon, zoom } = at("Søndeled"), window = forest.window(zoom, viewOf({ lat, lon, zoom }));
+      const forest = new Forest(store, manifest), { lat, lon, zoom } = at("Kristiansand"), window = forest.window(zoom, viewOf({ lat, lon, zoom }));
       forest.show({ species: 0, run: "2024", day: dayOf("2024", "2024-09-29"), grid: await gridOf("2024"), rule: ruleFor(rule, null), look: "zones" });
       // What the page does with a view: draws it, ranks it and lists the best patches.
       await forest.load([...forest.drawnFrom(), manifest.tiles.archives.terrain], forest.tilesIn(window));
@@ -700,7 +700,7 @@ describe("the forest", () => {
 
   test("the shares of a forest cell add up to all of it, or SR16 is blank there", async () => {
     let blank = 0, mapped = 0;
-    for (const name of ["Oslomarka", "Søndeled", "Bergen", "Tromsø"]) for (const z of [5, 8, MAX_Z]) {
+    for (const name of ["Oslomarka", "Kristiansand", "Bergen", "Tromsø"]) for (const z of [5, 8, MAX_Z]) {
       const wrong = (await forestCells(name, z)).cells.filter((c) => { c.mapped ? mapped++ : blank++; return c.pine + c.deciduous + c.spruce !== (c.mapped ? 255 : 0); });
       expect(wrong.length, `${name} ${z}`).toBe(0);
     }
@@ -713,7 +713,7 @@ describe("the forest", () => {
       Gran: (c) => c.spruce >= 115, Furu: (c) => c.pine >= 115, Lauv: (c) => c.deciduous >= 115,
       Edellauv: (c) => c.broadleaf >= 64 && (!c.mapped || c.deciduous >= 51),
     };
-    for (const [name, kind] of [["Oslomarka", "Gran"], ["Oslomarka", "Furu"], ["Bergen", "Lauv"], ["Søndeled", "Edellauv"]]) {
+    for (const [name, kind] of [["Oslomarka", "Gran"], ["Oslomarka", "Furu"], ["Bergen", "Lauv"], ["Kristiansand", "Edellauv"]]) {
       const { forest, tile, cells } = await forestCells(name);
       const all = forest.cells(...tile, "cells").values.slice();
       forest.show({ ...forest.scene, rule: ruleFor(KINDS[kind], null) });
@@ -743,7 +743,7 @@ describe("the forest", () => {
   test("a manifest without the archive shows no pine rather than any forest, and still answers a click", async () => {
     const older = structuredClone(manifest);
     delete older.tiles.archives.trees;
-    const forest = new Forest(new TileStore(readTile), older), { lat, lon } = at("Søndeled"), [tile] = cellAt(10, lat, lon);
+    const forest = new Forest(new TileStore(readTile), older), { lat, lon } = at("Kristiansand"), [tile] = cellAt(10, lat, lon);
     const shown = async (rule) => {
       forest.show({ species: 0, run: "2024", day: dayOf("2024", "2024-09-29"), grid: await gridOf("2024"), rule: ruleFor(rule, null), look: "zones" });
       await forest.load(forest.drawnFrom(), [tile]);
@@ -760,7 +760,7 @@ describe("the forest", () => {
   test("a report has the whole mix of trees, also when only that archive fails", async () => {
     const { trees } = manifest.tiles.archives;
     const middleOf = (tile, i) => norway.unproject(MAX_Z, tile[1] + ((i % 256) + 0.5) / 256, tile[2] + (Math.floor(i / 256) + 0.5) / 256);
-    for (const name of ["Oslomarka", "Søndeled", "Tromsø"]) {
+    for (const name of ["Oslomarka", "Kristiansand", "Tromsø"]) {
       const { forest, tile, cells } = await forestCells(name, MAX_Z), blank = cells.find((c) => !c.mapped);
       for (const c of [...[0.1, 0.5, 0.9].map((share) => cells[Math.floor(cells.length * share)]), ...(blank ? [blank] : [])]) {
         const answer = (await forest.describe(0, ...middleOf(tile, c.i), undefined, () => {})).split(",").map(Number).slice(-4);

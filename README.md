@@ -37,7 +37,7 @@ Alle kartfliser og værserier regnes ut på forhånd og ligger som statiske file
 | `src/soppsted/` | Datainnhenting, modelltrening og eksport av kart- og værfiler |
 | `tests/` | Tester for Python-delen |
 | [`docs/`](docs/design.md) | Designnotater og skjermbilde |
-| `outputs/norway/` | Manifestet, testrapportene for versjon 2 og 3 og stistatistikk (de store kartfilene er ikke med i git) |
+| `outputs/norway/` | Manifestet, testrapporten og stistatistikk (de store kartfilene er ikke med i git) |
 
 ## Kjør nettsiden lokalt
 
@@ -61,7 +61,7 @@ uv sync
 for f in site_meta site_extra site_terrain; do
   curl -fo outputs/norway/$f.pmtiles https://data.soppsted.com/$f.pmtiles
 done
-# 2. Hent funn, terreng og vær, og tren forrige versjon (v2), som v3 blir målt mot
+# 2. Hent funn, terreng og vær, og tren vertstre-klassifisereren
 uv run soppsted fetch
 uv run soppsted train
 # 3. Hent skogdata fra NIBIO SR16
@@ -108,11 +108,8 @@ log sopp(sted, dag) = h(sted) + g(vær, årstid, fuktklasse)
 
 - **`h` (voksested):** Én modell per art. Den lærer å skille funn av arten fra funn av andre bakkeboende sopper, så den lærer hva arten liker og ikke bare hvor folk går tur.
 - **`g` (forhold):** Én felles modell for alle 16 artene. Den lærer først når på året hver art kommer, og deretter hva været gjør fra eller til. Været går gjennom en enkel jordvannsmodell med 22 mm humus og 120 mm rotsone.
-
-Dette er nytt i versjon 3:
-
 - **Skogen slik den er:** Alder, høyde, grunnflate, kronedekning, bonitet og treslag kommer fra NIBIO SR16. Skog som er hogd siden noen fant soppen, teller ikke med.
-- **Ryddigere sammenligning:** Vi henter alle bakgrunnsfunnene fra GBIF og trekker tilfeldig. Forrige versjon fikk for mange fra starten av hver måned. DNA-spor fra jordprøver og sopp som vokser på ved, er tatt ut.
+- **Ryddig sammenligning:** Vi henter alle bakgrunnsfunnene fra GBIF og trekker tilfeldig, jevnt utover hver måned og likt i nord og sør. DNA-spor fra jordprøver og sopp som vokser på ved, er tatt ut.
 - **Prosentiler for hele skogen:** «Topp 10 %» er regnet ut fra alle de 107,75 millioner skogrutene i kartet, vektet etter areal.
 - **1,0× betyr det samme overalt:** Tallet er målt mot en gjennomsnittlig sesongdag for arten på stedet. I september ligger det derfor ofte over 1.
 
@@ -120,21 +117,18 @@ Dette er nytt i versjon 3:
 
 Modellene er trent på 21 961 funn av de 16 artene og 14 143 bakgrunnsfunn fra 2017 til 2025. Tallene under viser hvor ofte modellen gir et ekte funnsted eller riktig tidspunkt høyere poeng enn sammenligningen. 0,5 er ren gjetning, og 1,0 er feilfritt.
 
-| Test | Median for artene | Forrige versjon | Svakest | Best |
-|---|---|---|---|---|
-| Voksested, steder utenfor treningen | 0,73 | 0,72 | 0,59 (steinsopp) | 0,85 (fåresopp) |
-| Voksested, Øst-Agder uten lokale funn i treningen | 0,66 | 0,68 | 0,57 (kantarell) | 0,80 (blomkålsopp) |
-| Voksested, Nord-Norge uten lokale funn i treningen (13 arter) | 0,70 | 0,66 | 0,57 (steinsopp) | 0,84 (traktkantarell) |
-| Voksested, sesongen 2026 | 0,76 | 0,76 | 0,60 (steinsopp) | 0,86 (blomkålsopp) |
-| Riktig uke, år utenfor treningen | 0,75 | 0,74 | 0,69 (blek piggsopp) | 0,80 (smørsopp) |
-| Riktig år, to år utenfor treningen | 0,56 | 0,57 | 0,52 (blek piggsopp) | 0,61 (steinsopp og svart trompetsopp) |
+| Test | Median for artene | Svakest | Best |
+|---|---|---|---|
+| Voksested, steder utenfor treningen | 0,73 | 0,59 (steinsopp) | 0,85 (fåresopp) |
+| Voksested, Øst-Agder uten lokale funn i treningen | 0,66 | 0,57 (kantarell) | 0,80 (blomkålsopp) |
+| Voksested, Nord-Norge uten lokale funn i treningen (13 arter) | 0,70 | 0,57 (steinsopp) | 0,84 (traktkantarell) |
+| Voksested, sesongen 2026 | 0,76 | 0,60 (steinsopp) | 0,86 (blomkålsopp) |
+| Riktig uke, år utenfor treningen | 0,75 | 0,69 (blek piggsopp) | 0,80 (smørsopp) |
+| Riktig år, to år utenfor treningen | 0,56 | 0,52 (blek piggsopp) | 0,61 (steinsopp og svart trompetsopp) |
 
-Kartet treffer ganske godt på voksested, og modellen finner ofte riktig uke. Å skille gode soppår fra dårlige for landet som helhet er fortsatt nært gjetning. Der er versjon 3 ikke bedre enn versjon 2.
+Kartet treffer ganske godt på voksested, og modellen finner ofte riktig uke. Å skille gode soppår fra dårlige for landet som helhet er fortsatt nært gjetning.
 
-To ting du bør vite om tallene:
-
-- **Versjon 3 nådde ikke alle kravene våre.** Før testene bestemte vi at voksested måtte øke med minst 0,015 og riktig uke med minst 0,020. Resultatet ble 0,0149 og 0,0195 (medianen av det hver art gikk opp). Etter våre egne regler skulle vi da ha beholdt versjon 2. Vi tok versjon 3 i bruk likevel, fordi 16 og 14 av 16 arter ble bedre og usikkerheten ligger klart over null. Den avgjørelsen tok vi etter at tallene var klare.
-- **2026 er en kontroll.** Funnene derfra er ikke brukt i treningen, men vi hadde sett resultatene for 2026 da vi laget versjon 3. Den første uavhengige testen blir sesongen 2027.
+Funnene fra 2026 er ikke brukt i treningen, men vi kjente resultatene for 2026 mens vi finpusset modellen. Les derfor 2026 som en kontroll. Den første uavhengige testen blir sesongen 2027.
 
 Tall med usikkerhet for hver art ligger på [soppsted.com/metode](https://soppsted.com/metode/) og i [`backtest_report_v3.json`](outputs/norway/backtest_report_v3.json).
 

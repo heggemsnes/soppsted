@@ -369,7 +369,7 @@ def test_manifest_schema() -> None:
             "extra": "site_extra.pmtiles", "terrain": "site_terrain.pmtiles", "trees": "site_trees_sr16.pmtiles", "trails": "trails.pmtiles",
         },
     }
-    assert len(m["bookmarks"]) == 12 and all(len(v) == 3 for v in m["bookmarks"].values())
+    assert len(m["bookmarks"]) == 11 and all(len(v) == 3 for v in m["bookmarks"].values())
     cells = m["weather_cells"]
     assert set(cells) == {"id", "lat", "lon", "x", "y", "alt"} and all(len(v) == 626 for v in cells.values())
     assert cells["id"] == sorted(cells["id"])  # the order of the binary grids

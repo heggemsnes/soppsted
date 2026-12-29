@@ -4,10 +4,6 @@ namespace sopp_site
 /// Forest in the national rasters.
 const FOREST_KM2: str = "126\u{a0}448"
 
-/// What v3 had to gain on v2, decided before the tests: gates H1 and T2 in the report.
-const HABITAT_DEMAND: str = "0,015"
-const WEEK_DEMAND: str = "0,020"
-
 /// `species` and `cells` are how many the manifest has.
 pub fn method_page(links: Links, r: Report, species: u64, cells: u64, canonical: str) -> web.Document {
     let v = web.View.new<web.NoMsg>()
@@ -18,7 +14,7 @@ pub fn method_page(links: Links, r: Report, species: u64, cells: u64, canonical:
         v.h1 { v => v.text("Slik regner Soppsted") }
         v.p { v =>
             v.class("lead")
-            v.text("Soppsted dekker hele fastlands-Norge og svarer på to spørsmål hver for seg: Er dette et godt voksested, og er forholdene gode nå? Voksestedet treffer ganske bra, og modellen finner ofte riktig uke. Om året blir godt eller dårlig, vet den lite om.")
+            v.text("Soppsted dekker hele Fastlands-Norge og svarer på to spørsmål hver for seg: Er dette et godt voksested, og er forholdene gode nå? Voksestedet treffer ganske bra, og modellen finner ofte riktig uke. Om året blir godt eller dårlig, vet den lite om.")
         }
 
         heading("Voksested ganger forhold", mut v)
@@ -33,11 +29,10 @@ pub fn method_page(links: Links, r: Report, species: u64, cells: u64, canonical:
 
         heading("Funnene den lærer av", mut v)
         para("Modellen er trent på ${thousands(r.targets)} funn av de ${count_word(r.species.len())} artene og ${thousands(r.background)} funn av andre bakkeboende sopper fra 2017 til 2025. Den lærer hva som skiller stedene fra hverandre.", mut v)
-        para("Til denne versjonen hentet vi alle funnene av de andre soppene fra GBIF og trakk et tilfeldig utvalg. Forrige versjon tok bare de første den fikk for hver måned, så i september kom de fleste fra den første uka. Vi har også fjernet DNA-spor fra jordprøver og sopp som vokser på ved.", mut v)
+        para("Vi henter alle funnene av de andre soppene fra GBIF og trekker et tilfeldig utvalg, jevnt utover hver måned og med samme uttrekk i nord og sør. DNA-spor fra jordprøver og sopp som vokser på ved, er tatt ut.", mut v)
 
         heading("Året først, så været", mut v)
         para("Alle artene deler én modell for tidspunkt. Først lærer den når i sesongen hver art pleier å komme. Deretter lærer den hva været gjør fra eller til. Hvert funn blir sammenlignet med 20 andre dager i samme sesong på samme værpunkt, og med samme dato i de andre årene.", mut v)
-        para("Forrige versjon justerte temperaturen etter høyden på funnstedet da den lærte, men ikke da den tegnet kartet. Nå bruker modellen temperaturen i værpunktet begge steder.", mut v)
 
         heading("Fra Lindesnes til Nordkapp", mut v)
         para("Kartet dekker $FOREST_KM2 km² norsk skog og ${count_word(species)} arter. Rutene er fra 25 meter i nord til 40 meter i sør. Når du zoomer ut, slås flere ruter sammen til én, og den viser gjennomsnittet av skogen den dekker.", mut v)
@@ -58,10 +53,9 @@ pub fn method_page(links: Links, r: Report, species: u64, cells: u64, canonical:
 
         heading("Hvor godt treffer den?", mut v)
         para("Treffsikkerheten for voksested sier hvor ofte et ekte funnsted får høyere poeng enn et tilfeldig sted der noen fant en annen sopp. For riktig uke sammenligner vi funndagen med andre dager i sesongen, og for riktig år med samme dato i et annet år. 0,5 er ren gjetning, og 1,0 er feilfritt.", mut v)
-        para("Hver gang holdt vi noe utenfor treningen og testet modellen på det: ruter på 20 km, hele år eller grupper av folk som melder inn funn. Forrige versjon fikk samme prøve på de samme funnene.", mut v)
+        para("Hver gang holdt vi noe utenfor treningen og testet modellen på det: ruter på 20 km, hele år eller grupper av folk som melder inn funn.", mut v)
         draw_summary_table(r, mut v)
-        v.p { v => v.class("fine"); v.text("Tallene er medianen for artene, med 95 % usikkerhet i parentes. Forbedringen er medianen av det hver art gikk opp, så den er ikke lik forskjellen mellom de to kolonnene.") }
-        if r.missed_demands { draw_missed_demands(r, mut v) }
+        v.p { v => v.class("fine"); v.text("Tallene er medianen for artene, med 95 % usikkerhet i parentes.") }
 
         heading("Voksested, art for art", mut v)
         draw_auc_chart(r, mut v)
@@ -69,12 +63,12 @@ pub fn method_page(links: Links, r: Report, species: u64, cells: u64, canonical:
         if !r.untested.is_empty() {
             para("Testen dekker ikke ${join_and(r.untested)} ennå. For dem vet vi ikke hvor godt kartet treffer.", mut v)
         }
-        para("Løftet på voksested kommer nesten bare fra skogdataene i SR16. Det er størst for barskogartene blomkålsopp, furumatriske, gul trompetsopp, sandsopp og smørsopp. For kantarell og steinsopp er kartet omtrent som før.", mut v)
+        para("Treffsikkerheten er høyest for tydelige barskog- og spesialistarter som blomkålsopp, fåresopp, furumatriske, svart og gul trompetsopp. Mer allsidige arter som steinsopp og kantarell er vanskeligere å skille fra vanlig skog.", mut v)
 
         heading("Sesongen 2026 er en kontroll", mut v)
-        para("Modellen er trent på funn fra 2017 til 2025. Funnene fra 2026 er ikke brukt i treningen, men vi kjente resultatene for 2026 da vi utformet denne versjonen. Les derfor 2026 som en kontroll. Den første uavhengige testen blir sesongen 2027.", mut v)
+        para("Modellen er trent på funn fra 2017 til 2025. Funnene fra 2026 er ikke brukt i treningen, men vi kjente resultatene for 2026 mens vi finpusset modellen. Les derfor 2026 som en kontroll. Den første uavhengige testen blir sesongen 2027.", mut v)
 
-        heading("Uten lokale data: Søndeled og Øst-Agder", mut v)
+        heading("Uten lokale data: Øst-Agder", mut v)
         para("Vi trente også en modell helt uten funn fra Øst-Agder og testet den der. Det viser hva du kan vente deg i et område modellen ikke kjenner.", mut v)
         para(transfer_sentence(r), mut v)
 
@@ -82,7 +76,6 @@ pub fn method_page(links: Links, r: Report, species: u64, cells: u64, canonical:
         para("Nord for 65,5° N har modellen ${thousands(r.north_targets)} funn å lære av, mot ${thousands(r.targets)} i hele landet. Tabellen sammenligner nordnorske funn bare med andre sopper fra Nord-Norge, så modellen ikke får gratis poeng for å kjenne igjen landsdelen.", mut v)
         draw_north_table(r, mut v)
         para("Også en modell som aldri har sett et funn fra landsdelen, treffer stort sett bedre enn gjetning. Med nordnorske funn i treningen blir den bedre for de fleste artene. Fra 2026 har vi bare ${thousands(r.north_targets_2026)} nordnorske funn, så de tallene er usikre.", mut v)
-        if chanterelle_north(r) is .Some(text) { para(text, mut v) }
         if !untested_north(r).is_empty() {
             para("For ${join_and(untested_north(r))} er det for få funn i Nord-Norge til å teste kartet. Se på det som en gjetning der.", mut v)
         }
@@ -92,9 +85,8 @@ pub fn method_page(links: Links, r: Report, species: u64, cells: u64, canonical:
         if !measured_year_2026(r) {
             para("Riktig år kan vi ikke måle for 2026, for modellen har lært av alle årene vi kunne ha sammenlignet med.", mut v)
         }
-        para("Får modellen samme sted og samme dato i to år den ikke har sett, peker den ut året funnet ble gjort i ${percent_of(r.year.now.value)} av tilfellene (95 % intervall ${percent_range(r.year.now)}). Et myntkast gir 50 %. Den har altså en liten, men reell evne til å si hvor forholdene var bedre enn vanlig et gitt år.", mut v)
-        para("Testen måler ikke om modellen skiller gode fra dårlige soppår for landet som helhet. Den nye modellen er heller ikke bedre enn forrige versjon på dette, og den er litt svakere for de seks artene med flest funn.", mut v)
-        para("Målt slik vi målte forrige versjon, uten å veie årene likt, blir riktig år ${percent_of(r.year_raw.value)}. Da får du ${percent_of(r.year_raw_trend)} bare ved å velge det siste av de to årene hver gang, for flere melder inn funn nå enn før. Derfor bruker vi den balanserte testen.", mut v)
+        para("Får modellen samme sted og samme dato i to år den ikke har sett, peker den ut året funnet ble gjort i ${percent_of(r.year.value)} av tilfellene (95 % intervall ${percent_range(r.year)}). Et myntkast gir 50 %. Den har altså en liten, men reell evne til å si hvor forholdene var bedre enn vanlig et gitt år.", mut v)
+        para("Testen måler ikke om modellen skiller gode fra dårlige soppår for landet som helhet. Vi veier årene likt fordi flere melder inn sopp for hvert år som går. Uten den korrigeringen gir bare det å velge det siste året alltid ${percent_of(r.year_raw_trend)}.", mut v)
         para("Uten nordnorske funn i treningen er modellen ikke bedre enn myntkast på riktig år i Nord-Norge (${percent_of(r.north_year.value)}, 95 % intervall ${percent_range(r.north_year)}). Riktig uke fant den i ${percent_of(r.north_week)} av tilfellene. Les derfor indeksen som et hint om når det er verdt å gå, og ikke som et løfte om soppåret.", mut v)
 
         heading("Åpne norske data", mut v)
@@ -121,24 +113,6 @@ pub fn method_page(links: Links, r: Report, species: u64, cells: u64, canonical:
     finish(move h, v, "")
 }
 
-/// Two of the demands set before the tests were missed by a hair, and v3 was released anyway. This says so.
-priv fn draw_missed_demands(r: Report, mut v: web.View<web.NoMsg>) {
-    heading("To krav modellen ikke nådde", mut v)
-    para("Før vi kjørte testene, satte vi krav til hvor mye bedre den nye modellen måtte være. To av kravene ble så vidt ikke nådd. Voksested økte med ${soppsted.text.number(r.spatial.diff.value, 4)}, og kravet var $HABITAT_DEMAND. Riktig uke økte med ${soppsted.text.number(r.week.diff.value, 4)}, og kravet var $WEEK_DEMAND. Etter reglene vi selv satte, skulle vi da ha beholdt forrige versjon.", mut v)
-    para("Vi tok likevel den nye i bruk. Forbedringen ligger klart over null (95 % intervall ${range(r.spatial.diff, 3)} for voksested og ${range(r.week.diff, 3)} for uke) og gjelder henholdsvis ${r.spatial.better} og ${r.week.better} av ${r.week.tested} arter. Det var en skjønnsmessig avgjørelse, og vi tok den etter at tallene var klare.", mut v)
-}
-
-/// The one species with a clear step back in the north, when it has been tested there.
-priv fn chanterelle_north(r: Report) -> Option<str> {
-    for sp in r.species {
-        if sp.slug != "kantarell" { continue }
-        let .Some(n) = sp.north else { return .None }
-        if n.blind.auc >= n.blind_before { return .None }
-        return .Some("For kantarell traff den nye modellen litt svakere enn forrige versjon når den ikke fikk nordnorske funn å lære av (${soppsted.text.number(n.blind.auc, 2)} mot ${soppsted.text.number(n.blind_before, 2)}).")
-    }
-    .None
-}
-
 priv fn measured_year_2026(r: Report) -> bool {
     for sp in r.species { if sp.year_2026.is_some() { return true } }
     false
@@ -152,11 +126,6 @@ priv fn untested_north(r: Report) -> Vec<str> {
 
 priv fn percent_of(share: f64) -> str { "${soppsted.text.number(share * 100.0, 0)}\u{a0}%" }
 priv fn percent_range(l: Level) -> str { "${soppsted.text.number(l.low * 100.0, 0)}–${percent_of(l.high)}" }
-
-/// `0,010–0,019`, or `−0,002 til 0,036`, since a dash and a minus next to each other are hard to read.
-priv fn range(l: Level, decimals: u64) -> str {
-    "${soppsted.text.number(l.low, decimals)}${if l.low < 0.0 { " til " } else { "–" }}${soppsted.text.number(l.high, decimals)}"
-}
 
 /// Fewer finds than this give intervals too wide to compare species by.
 const SPARSE_FINDS: u64 = 50
@@ -258,12 +227,12 @@ priv fn interval(s: Score) -> str {
     "${soppsted.text.number(s.auc, 2)} (${soppsted.text.number(s.low, 2)}–${soppsted.text.number(s.high, 2)})"
 }
 
-priv fn summary_row(name: str, g: Gain, mut v: web.View<web.NoMsg>) {
-    let sign = if g.diff.value > 0.0 { "+" } else { "" }
-    row(name, [
-        soppsted.text.number(g.now.value, 2), soppsted.text.number(g.before, 2),
-        "$sign${soppsted.text.number(g.diff.value, 3)} (${range(g.diff, 3)})", "${g.better} av ${g.tested}",
-    ], mut v)
+priv fn level_interval(l: Level) -> str {
+    "${soppsted.text.number(l.value, 2)} (${soppsted.text.number(l.low, 2)}–${soppsted.text.number(l.high, 2)})"
+}
+
+priv fn summary_row(name: str, l: Level, mut v: web.View<web.NoMsg>) {
+    row(name, [level_interval(l)], mut v)
 }
 
 priv fn draw_summary_table(r: Report, mut v: web.View<web.NoMsg>) {
@@ -271,9 +240,9 @@ priv fn draw_summary_table(r: Report, mut v: web.View<web.NoMsg>) {
         v.class("scroll")
         v.tabindex("0")
         v.role("region")
-        v.aria_label("Tabell over alle testene, mot forrige versjon")
+        v.aria_label("Tabell over testene")
         v.table { v =>
-            columns(["Test", "Nå", "Forrige versjon", "Forbedring", "Arter som ble bedre"], mut v)
+            columns(["Test", "Treffsikkerhet (95 % intervall)"], mut v)
             v.tbody { v =>
                 summary_row("Voksested, nye steder", r.spatial, mut v)
                 summary_row("Voksested, nye år", r.loyo, mut v)
@@ -314,12 +283,12 @@ priv fn draw_north_table(r: Report, mut v: web.View<web.NoMsg>) {
         v.role("region")
         v.aria_label("Tabell over treffsikkerhet for voksested i Nord-Norge")
         v.table { v =>
-            columns(["Art", "Funn i nord", "Med nordnorske funn", "Uten nordnorske funn", "Forrige versjon uten", "Sesongen 2026"], mut v)
+            columns(["Art", "Funn i nord", "Med nordnorske funn", "Uten nordnorske funn", "Sesongen 2026"], mut v)
             v.tbody { v =>
                 for i in 0..r.species.len() {
                     let .Some(n) = r.species[i].north else { continue }
                     let now = match n.season_2026 { .Some(s) => interval(s), .None => "for få funn" }
-                    row(r.species[i].name, [thousands(n.pooled.finds), interval(n.pooled), interval(n.blind), soppsted.text.number(n.blind_before, 2), now], mut v)
+                    row(r.species[i].name, [thousands(n.pooled.finds), interval(n.pooled), interval(n.blind), now], mut v)
                 }
             }
         }

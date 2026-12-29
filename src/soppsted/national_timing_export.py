@@ -90,7 +90,6 @@ WEATHER_COLUMNS = sorted(
 BOOKMARKS = {
     "Hele Norge": (15.0, 65.0, 5.0),
     "Oslomarka": (10.72, 60.02, 10.2),
-    "Søndeled": (9.075, 58.761, 10.6),
     "Kristiansand": (7.95, 58.18, 10.2),
     "Stavanger": (5.85, 58.92, 10.0),
     "Bergen": (5.40, 60.38, 10.2),
