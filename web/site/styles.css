@@ -503,6 +503,9 @@ td { font: 500 0.8125rem/1.4 var(--mono); font-variant-numeric: tabular-nums; le
 th:first-child { text-align: left; }
 thead th { border-top: 0; vertical-align: bottom; font-size: 0.8125rem; white-space: normal; }
 tbody th { font-weight: 500; }
+/* The tables have more columns than a line of text has room for. */
+@media (min-width: 900px) { .scroll { margin-inline: -6rem; } }
+@media (max-width: 639px) { tbody th { min-width: 7.5rem; white-space: normal; } }
 
 .sources > div { padding: 0.75rem 0; border-top: 1.5px solid var(--line); }
 .sources dt { font-weight: 700; }

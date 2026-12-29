@@ -99,12 +99,12 @@ describe("dist", () => {
       "index.html", "metode/index.html", "personvern/index.html", "404.html", "sitemap.xml", "robots.txt",
       "_headers", "build-manifest.json", ...[...SCRIPTS, ...LIBRARIES].map((f) => published[f]), "favicon.svg", "apple-touch-icon.png", "og-image.png", ...["archivo-latin", "archivo-latin-ext", "chivo-mono-latin"].map((f) => `fonts/${f}-wght-normal.woff2`), runtime, wasmFile, asset("styles", "css"),
       "vendor/maplibre-LICENSE.txt", "vendor/pmtiles-LICENSE.txt", "vendor/openfreemap/liberty.json",
-      ...["sprite", "sprite@2x"].flatMap((f) => [`vendor/openfreemap/${f}.json`, `vendor/openfreemap/${f}.png`]), "data/norway_manifest.json", "data/backtest_report_v2.json",
+      ...["sprite", "sprite@2x"].flatMap((f) => [`vendor/openfreemap/${f}.json`, `vendor/openfreemap/${f}.png`]), "data/norway_manifest.json", "data/backtest_report_v3.json",
     ]) expect(existsSync(join(DIST, f)), f).toBe(true);
   });
 
   test("is small, because the maps stay in the national archives", () => {
-    expect(readdirSync(join(DIST, "data")).sort()).toEqual(["backtest_report_v2.json", "norway_manifest.json"]);
+    expect(readdirSync(join(DIST, "data")).sort()).toEqual(["backtest_report_v3.json", "norway_manifest.json"]);
     const size = filesIn(".").reduce((sum, f) => sum + statSync(f).size, 0);
     console.log(`dist: ${(size / 1e6).toFixed(2)} MB`);
     expect(size).toBeLessThan(4e6);
@@ -361,7 +361,7 @@ describe("wasm island", () => {
     const date = "2025-09-20";
     expect(await tell("trip-date", date)).toBe("2025|535");
     const index = (await gridOf("2025")).multiplier(535, 0, 2, dayOf("2025", date)).toFixed(2).replace(".", ",");
-    expect(root.textContent).toContain(`Soppsted vurderte stedet til under middels og ${index}× denne dagen.`);
+    expect(root.textContent).toContain(`Soppsted vurderte stedet til under middels og ${index}× en vanlig sesongdag.`);
     await press("Bomtur");
     fire("input", root.find((n) => n.getAttribute("id") === "trip-name"), "Prestvannet");
     fire("submit", root.find((n) => n.tag === "form" && n.textContent.includes("Lagre bomtur")));
@@ -869,14 +869,14 @@ describe("the forest", () => {
       expect(Math.max(...values) - Math.min(...values)).toBeLessThan(1e-6);
       return values[0];
     };
-    const steps = Array.from({ length: 50 }, (_, i) => glow(0.15 + i * 0.05));
-    steps.forEach((v, i) => { if (i > 0) expect(v).toBeGreaterThan(steps[i - 1] + 0.01); });
-    for (const [timing, want] of [[0, 0], [0.12, 0], [0.45, 0.16], [0.75, 0.3], [1, 0.42], [1.5, 0.62], [2, 0.8], [2.6, 1], [6, 1]]) {
-      expect(Math.abs(glow(timing) - want), String(timing)).toBeLessThan(0.03);
+    const steps = Array.from({ length: 78 }, (_, i) => glow(0.15 + i * 0.05));
+    steps.forEach((v, i) => { if (i > 0) expect(v).toBeGreaterThan(steps[i - 1] + 0.007); });
+    for (const [timing, want] of [[0, 0], [0.12, 0], [0.5, 0.25], [1, 0.42], [1.5, 0.55], [2, 0.66], [3, 0.84], [4, 1], [5.5, 1]]) {
+      expect(Math.abs(glow(timing) - want), String(timing)).toBeLessThan(0.01);
     }
-    const [dry, normal, good, bumper] = [0.4, 1, 1.6, 2.4].map((t) => glow(t));
+    const [dry, normal, good, bumper] = [0.3, 1, 2, 3.5].map((t) => glow(t));
     expect(normal).toBeGreaterThan(dry * 2);
-    expect(good).toBeGreaterThan(normal + 0.15);
+    expect(good).toBeGreaterThan(normal + 0.2);
     expect(bumper).toBeGreaterThan(good + 0.2);
     expect(bumper).toBeLessThan(1);
     // One wet hollow does not light up dry ridges.
@@ -892,7 +892,7 @@ describe("the forest", () => {
       return values[Math.round((Math.floor(i / 256) / 256) * n) * (n + 1) + Math.round(((i % 256) / 256) * n)];
     };
     expect(await on("2025", "2025-08-01")).toBeLessThan(0.25);
-    expect(await on("2025", "2025-10-01")).toBeGreaterThan(0.75);
+    expect(await on("2025", "2025-10-01")).toBeGreaterThan(intensity(1.5)); // «Gode forhold» in words
     // Winter is dark, forecast included.
     for (const date of norway.runOf(manifest, "live_9d").dates) if (/-(12|01|02)-/.test(date)) expect(await on("live_9d", date)).toBe(0);
   });

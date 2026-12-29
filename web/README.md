@@ -1,6 +1,6 @@
 # Nettsiden
 
-[soppsted.com](https://soppsted.com) er bygget med [Blood](https://github.com/anomalyco/blood) (kompilert til WebAssembly uten eksterne importer) og MapLibre GL JS. Lesesidene `/metode/` og `/personvern/` er ren statisk HTML uten JavaScript. Hele `dist` er på rundt 2,5 MB, siden selve kartarkivene strømmes fra `data.soppsted.com`.
+[soppsted.com](https://soppsted.com) er bygget med [Blood](https://github.com/anomalyco/blood) (kompilert til WebAssembly uten eksterne importer) og MapLibre GL JS. Lesesidene `/metode/` og `/personvern/` er ren statisk HTML uten JavaScript. Hele `dist` er på rundt 2,8 MB, siden selve kartarkivene strømmes fra `data.soppsted.com`.
 
 ## Bygg og test
 
@@ -16,7 +16,7 @@ bun test ./scripts/verify.test.mjs      # sjekker dist og kjører den ferdige wa
 blood check --all-errors && blood lint && blood test
 ```
 
-`build.sh` kjører `sync-data.sh` først. Skriptet kopierer manifestet og testrapporten fra `../outputs/norway` og laster ned `timing_2026.bin` hvis du ikke har den. `blood test` leser de samme filene, så bygg én gang før du tester. `verify.test.mjs` leser kartarkivene fra `../outputs/norway`, eller fra `data.soppsted.com` når de ikke ligger der.
+`build.sh` kjører `sync-data.sh` først. Skriptet kopierer manifestet og testrapporten fra `../outputs/norway` og laster ned `timing_2026.bin` hvis du mangler den, eller hvis manifestet er nyere enn filen du lastet ned. `blood test` leser de samme filene, så bygg én gang før du tester. `verify.test.mjs` leser kartarkivene fra `../outputs/norway`, eller fra `data.soppsted.com` når de ikke ligger der.
 
 `blood-lint.json` slår av to regler og lister typene fra `vendor/blood-web` som ikke kan kopieres.
 
@@ -101,6 +101,8 @@ WASM-øya håndterer tilstand, arter, filtre og dagbok, mens `map-bridge.js` sty
 - **Soner** jevner ut andelen ruter i topp 25, 10 og 5 % over naboene, og tegner omrisset der minst 36 % av skogen rundt når grensen. En enkelt god rute får ikke egen sone.
 - **Mykt** fargelegger den utjevnede poengsummen.
 - **Rutenett** viser hver rute som den er.
+
+Forholdene bestemmer hvor sterkt sonene lyser (`intensity` i `tiles.js`). En gjennomsnittlig sesongdag for arten på stedet er 1,0× og gir 0,42 av full styrke. 2,0× gir 0,66, og 4,0× gir full styrke. Ordene i panelet følger samme tall: «Gode forhold» fra 1,5× og «Svært gode forhold» fra 3,0× (`verdict` i `island/draw.blood`).
 
 Været glir fra ett værpunkt til det neste på kartet. Panelet, kurven og fakta om et punkt bruker det nærmeste.
 

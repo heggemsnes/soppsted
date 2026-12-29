@@ -10,25 +10,54 @@ pub struct Score {
     pub lift: f64
 }
 
+/// A result with its 95 % interval.
+@derive(Copy)
+pub struct Level {
+    pub value: f64
+    pub low: f64
+    pub high: f64
+}
+
+/// One validation of v3 against v2 on the same finds. The levels are medians over the species, and `diff` is the
+/// median of what each species gained, so it is not the difference between the two.
+pub struct Gain {
+    pub now: Level
+    pub before: f64
+    pub diff: Level
+    /// Species that got better, of those tested.
+    pub better: u64
+    pub tested: u64
+}
+
 /// How the habitat model does north of 65.5° N.
 pub struct North {
     /// With northern finds in the training.
     pub pooled: Score
     /// Trained without them.
     pub blind: Score
+    /// The same for v2.
+    pub blind_before: f64
     /// In 2026. None where there were too few finds.
     pub season_2026: Option<Score>
 }
 
 pub struct SpeciesResult {
+    pub slug: str
     pub name: str
     pub name_lower: str
-    pub season_2026: Score
+    /// Tested on 20 km blocks that were left out of the training.
+    pub spatial: Score
     pub agder: Score
+    pub season_2026: Score
     /// None where the north has too few finds to test on.
     pub north: Option<North>
-    pub year_concordance: f64
-    pub week_concordance: f64
+    /// Trained without the year of the find.
+    pub week: f64
+    /// Trained without both of the years compared.
+    pub year: f64
+    pub week_2026: f64
+    /// None in v3: every other year is in the training, so it cannot be measured fairly.
+    pub year_2026: Option<f64>
 }
 
 pub struct Report {
@@ -36,72 +65,158 @@ pub struct Report {
     pub background: u64
     pub north_targets: u64
     pub north_targets_2026: u64
+    /// The habitat in places, years and with observers left out of the training, and in 2026.
+    pub spatial: Gain
+    pub loyo: Gain
+    pub observer: Gain
+    pub agder: Gain
+    pub north: Gain
+    pub season_2026: Gain
+    pub week: Gain
+    pub week_2026: Gain
+    /// Year against year with both left out, where a coin toss gives exactly 0.5.
+    pub year: Gain
+    /// The same as v2 measured it, and what the later of two years always winning gives.
+    pub year_raw: Level
+    pub year_raw_trend: f64
     /// Right year and right week in the north, trained without it.
-    pub north_year: f64
+    pub north_year: Level
     pub north_week: f64
+    /// Whether both demands set in advance were missed, for the habitat and for the week.
+    pub missed_demands: bool
     /// In manifest order. Species the backtest did not cover are left out.
     pub species: Vec<SpeciesResult>
     /// Lowercase names of those left out.
     pub untested: Vec<str>
 }
 
-priv fn parse_score(raw: std.json.Cursor) -> Score fails { std.json.Bad } {
-    Score {
-        finds: raw.field("n_pos")?.as_u64()?,
-        auc: raw.field("auc")?.as_f64()?,
-        low: raw.field("ci95")?.index(0)?.as_f64()?,
-        high: raw.field("ci95")?.index(1)?.as_f64()?,
-        lift: raw.field("top_decile_lift")?.as_f64()?,
+priv fn parse_level(value: std.json.Cursor, interval: std.json.Cursor) -> Level fails { std.json.Bad } {
+    Level { value: value.as_f64()?, low: interval.index(0)?.as_f64()?, high: interval.index(1)?.as_f64()? }
+}
+
+/// `n_pos` is beside the arms where there are several, so it comes in on its own.
+priv fn parse_arm(finds: std.json.Cursor, raw: std.json.Cursor) -> Score fails { std.json.Bad } {
+    let auc = parse_level(raw.field("auc")?, raw.field("ci95")?)?
+    Score { finds: finds.as_u64()?, auc: auc.value, low: auc.low, high: auc.high, lift: raw.field("top_decile_lift")?.as_f64()? }
+}
+
+priv fn parse_score(raw: std.json.Cursor) -> Score fails { std.json.Bad } { parse_arm(raw.field("n_pos")?, raw)? }
+
+/// Habitat: v3 is arm A3, and A0 is v2 trained again for each split.
+priv fn parse_habitat_gain(raw: std.json.Cursor) -> Gain fails { std.json.Bad } {
+    let medians = raw.field("median_auc")?
+    let now = medians.field("A3")?
+    let diff = raw.field("comparisons")?.field("A3-A0")?
+    Gain {
+        now: parse_level(now.field("auc")?, now.field("ci95")?)?,
+        before: medians.field("A0")?.field("auc")?.as_f64()?,
+        diff: parse_level(diff.field("median_diff")?, diff.field("ci95")?)?,
+        better: diff.field("n_species_positive")?.as_u64()?,
+        tested: diff.field("n_species")?.as_u64()?,
     }
 }
 
-priv fn parse_north(habitat: std.json.Cursor, frozen: std.json.Cursor) -> Option<North> fails { std.json.Bad } {
-    let .Some(raw) = habitat.opt_field("northern_norway")? else { return .None }
-    let .Some(pooled) = raw.opt_field("pooled_cv")? else { return .None }
-    let season: Option<Score> = .None
-    if frozen.opt_field("northern_norway")? is .Some(now) {
-        if now.opt_field("habitat")? is .Some(s) { season = .Some(parse_score(s)?) }
+priv fn parse_median(raw: std.json.Cursor) -> Level fails { std.json.Bad } {
+    parse_level(raw.field("median_species")?, raw.field("median_species_ci95")?)?
+}
+
+priv fn parse_timing_gain(raw: std.json.Cursor, catalog: Vec<soppsted.Species>) -> Gain fails { std.json.Bad } {
+    let arms = raw.field("arms")?
+    let diff = raw.field("differences")?.field("full_model - v2_recipe")?
+    let each = diff.field("per_species")?
+    let better = 0u64
+    let tested = 0u64
+    for sp in catalog {
+        let .Some(gained) = each.opt_field(sp.slug)? else { continue }
+        tested += 1
+        if gained.as_f64()? > 0.0 { better += 1 }
     }
-    .Some(North { pooled: parse_score(pooled)?, blind: parse_score(raw.field("zero_shot")?)?, season_2026: season })
+    Gain {
+        now: parse_median(arms.field("full_model")?)?,
+        before: arms.field("v2_recipe")?.field("median_species")?.as_f64()?,
+        diff: parse_median(diff)?,
+        better, tested,
+    }
+}
+
+/// What the shipped timing model got for one species in one validation.
+priv fn timing_of(validation: std.json.Cursor, slug: str) -> f64 fails { std.json.Bad } {
+    validation.field("arms")?.field("full_model")?.field("per_species")?.field(slug)?.as_f64()?
+}
+
+priv fn parse_north(trained: std.json.Cursor, season: std.json.Cursor, summary: std.json.Cursor, slug: str) -> Option<North> fails { std.json.Bad } {
+    let .Some(raw) = trained.opt_field("northern_norway")? else { return .None }
+    let .Some(pooled) = raw.opt_field("pooled_cv")? else { return .None }
+    let blind = parse_score(raw.field("zero_shot")?)?
+    let gained = summary.field("north_zero_shot")?.field("comparisons")?.field("A3-A0")?.field("per_species")?.field(slug)?.field("diff")?.as_f64()?
+    let season_2026: Option<Score> = .None
+    if season.opt_field("northern_norway")? is .Some(now) {
+        if now.opt_field("habitat")? is .Some(s) { season_2026 = .Some(parse_score(s)?) }
+    }
+    .Some(North { pooled: parse_score(pooled)?, blind, blind_before: blind.auc - gained, season_2026 })
 }
 
 pub fn Report.parse(json: str, catalog: Vec<soppsted.Species>) -> Report fails { std.json.Bad } {
     let root = std.json.Cursor.new(json)
     let habitat = root.field("habitat")?
-    let frozen = root.field("prospective_2026_frozen")?
+    let summary = root.field("habitat_summary")?
+    let seasons = root.field("prospective_2026")?
+    let timing = root.field("timing")?
+    let weeks = timing.field("loyo")?.field("week")?
+    let years = timing.field("l2yo")?.field("year_balanced")?
+    let years_raw = timing.field("loyo")?.field("year_raw")?.field("arms")?
     let species: Vec<SpeciesResult> = []
     let untested: Vec<str> = []
     for sp in catalog {
-        let .Some(now) = frozen.opt_field(sp.slug)? else {
+        let .Some(now) = seasons.opt_field(sp.slug)? else {
             untested.push(sp.name_lower())
             continue
         }
         let trained = habitat.field(sp.slug)?
+        let spatial = trained.field("spatial_cv")?
+        let year_2026: Option<f64> = .None
+        if now.opt_field("timing_year_concordance")? is .Some(x) { year_2026 = .Some(x.as_f64()?) }
+        let auc_2026 = parse_level(now.field("habitat_auc")?, now.field("habitat_ci95")?)?
         species.push(SpeciesResult {
+            slug: sp.slug.clone(),
             name: sp.name.clone(),
             name_lower: sp.name_lower(),
+            spatial: parse_arm(spatial.field("n_pos")?, spatial.field("arms")?.field("A3")?)?,
+            agder: parse_score(trained.field("zero_shot_agder_transfer")?)?,
             season_2026: Score {
                 finds: now.field("n_2026_finds")?.as_u64()?,
-                auc: now.field("habitat_auc")?.as_f64()?,
-                low: now.field("habitat_ci95")?.index(0)?.as_f64()?,
-                high: now.field("habitat_ci95")?.index(1)?.as_f64()?,
+                auc: auc_2026.value, low: auc_2026.low, high: auc_2026.high,
                 lift: now.field("habitat_top_decile_lift")?.as_f64()?,
             },
-            agder: parse_score(trained.field("zero_shot_agder_transfer")?)?,
-            north: parse_north(trained, now)?,
-            year_concordance: now.field("timing_year_concordance")?.as_f64()?,
-            week_concordance: now.field("timing_week_concordance")?.as_f64()?,
+            north: parse_north(trained, now, summary, sp.slug)?,
+            week: timing_of(weeks, sp.slug)?,
+            year: timing_of(years, sp.slug)?,
+            week_2026: now.field("timing_week_concordance")?.as_f64()?,
+            year_2026,
         })
     }
     let counts = root.field("record_counts")?
-    let north = root.field("timing_northern_norway")?.field("all_species")?.field("zero_shot_2017_2025")?
+    let gates = root.field("gates")?
+    let north_year = timing.field("north_zero_shot")?.field("year_balanced")?.field("arms")?.field("full_model")?
     Report {
-        north_targets: counts.field("targets_2017_2025")?.field("northern_norway_lat_ge_65_5")?.as_u64()?,
-        north_targets_2026: counts.field("targets_2026")?.field("northern_norway_lat_ge_65_5")?.as_u64()?,
-        north_year: north.field("year")?.as_f64()?,
-        north_week: north.field("week")?.as_f64()?,
         targets: root.field("n_targets_2017_2025")?.as_u64()?,
         background: root.field("n_terrestrial_bg_2017_2025")?.as_u64()?,
+        north_targets: counts.field("targets_2017_2025")?.field("northern_norway_lat_ge_65_5")?.as_u64()?,
+        north_targets_2026: counts.field("targets_2026")?.field("northern_norway_lat_ge_65_5")?.as_u64()?,
+        spatial: parse_habitat_gain(summary.field("spatial_cv")?)?,
+        loyo: parse_habitat_gain(summary.field("loyo")?)?,
+        observer: parse_habitat_gain(summary.field("observer_cv")?)?,
+        agder: parse_habitat_gain(summary.field("agder_zero_shot")?)?,
+        north: parse_habitat_gain(summary.field("north_zero_shot")?)?,
+        season_2026: parse_habitat_gain(summary.field("holdout_2026")?)?,
+        week: parse_timing_gain(weeks, catalog)?,
+        week_2026: parse_timing_gain(timing.field("holdout_2026")?.field("week")?, catalog)?,
+        year: parse_timing_gain(years, catalog)?,
+        year_raw: parse_median(years_raw.field("full_model")?)?,
+        year_raw_trend: years_raw.field("later_year_wins")?.field("median_species")?.as_f64()?,
+        north_year: parse_level(north_year.field("pooled")?, north_year.field("pooled_ci95")?)?,
+        north_week: root.field("timing_northern_norway")?.field("all_species")?.field("zero_shot_2017_2025")?.field("week")?.as_f64()?,
+        missed_demands: !gates.field("H1")?.field("pass")?.as_bool()? && !gates.field("T2")?.field("pass")?.as_bool()?,
         species: move species,
         untested: move untested,
     }

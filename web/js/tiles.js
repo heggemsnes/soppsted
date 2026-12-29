@@ -7,8 +7,9 @@ import {
 
 /** The zoom levels in the archives. */
 export const MIN_Z = 5, MAX_Z = 11;
-/** The season, as a multiple of a normal one, where the zones start to show and where they glow fully. */
-const QUIET = 0.15, BUMPER = 2.6;
+/** The conditions, as a multiple of an average in-season day, where the zones start to show and where they
+ * glow fully. In-season days reach 4 less than 1 % of the time, so a good September week still has room to grow. */
+const QUIET = 0.15, BUMPER = 4.0;
 
 const aborted = () => Object.assign(new Error("not needed any more"), { name: "AbortError" });
 
@@ -73,10 +74,10 @@ export class TileStore {
 }
 
 /**
- * How strongly the zones glow, 0..1. Close to even steps all the way, unlike `ripeness`, which has done
- * most of its climbing by a normal week: 0.45 gives 0.18, 1 gives 0.42, 1.5 gives 0.61 and 2 gives 0.80.
+ * How strongly the zones glow, 0..1. It keeps climbing in good weeks, unlike `ripeness`, which has done most of
+ * its climbing by a normal one: 0.5 gives 0.25, 1 gives 0.42, 1.5 gives 0.55, 2 gives 0.66 and 3 gives 0.84.
  */
-export const intensity = (timing) => Math.min(1, Math.max(0, (timing - QUIET) / (BUMPER - QUIET)) ** 0.82);
+export const intensity = (timing) => Math.min(1, Math.max(0, (timing - QUIET) / (BUMPER - QUIET)) ** 0.57);
 
 /** Corners in the net the season is known at. A tile far out covers many weather cells, and they are
  * some 20 km apart, so this keeps the net at 10 km or finer. */
@@ -111,8 +112,8 @@ export class Forest {
     return Promise.all(tiles.flatMap(([z, x, y]) => archives.map((a) => this.store.load(a, z, x, y, signal))));
   }
 
-  /** How ripe the season is over a tile, in the shape `fuse` reads, and `timing`, the multiple of a
-   * normal season behind it. That is the mean of the moisture classes, so no single one decides. */
+  /** How ripe the season is over a tile, in the shape `fuse` reads, and `timing`, the multiple of an
+   * average in-season day behind it. That is the mean of the moisture classes, so no single one decides. */
   season(z, x, y, { grid, species, day } = this.scene) {
     const n = netOf(z), key = `${z}/${x}/${y}`;
     let shares = this.weather.get(key);

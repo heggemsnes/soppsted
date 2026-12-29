@@ -1,7 +1,7 @@
 /// Builds the site: `sopp-site [out_dir] [origin]`, run from `web/`.
 namespace sopp_site
 
-pub const REPORT_FILE: str = "public/data/backtest_report_v2.json"
+pub const REPORT_FILE: str = "public/data/backtest_report_v3.json"
 pub const MANIFEST_FILE: str = "public/data/norway_manifest.json"
 /// Only needed here, to put the first place and season into the page. The year is `sopp_island.START_YEAR`.
 pub const TIMING_FILE: str = "content/timing_2026.bin"

@@ -3,24 +3,42 @@ namespace sopp_site
 
 const SLUGS: str = "kantarell,steinsopp,traktkantarell,blek_piggsopp,svart_trompetsopp,gul_trompetsopp,rimsopp,granmatriske"
 
-/// The smallest inputs the build accepts. Kantarell is the only weak Agder result, and steinsopp the
-/// only one tested in the north.
+/// `n` times what one species has, by slug.
+priv fn each_species(slugs: [str], one: str) -> str { std.text.join(["\"$slug\":$one" for slug in slugs], ",") }
+
+/// The smallest report the build accepts, with v3's own numbers where the page says something about them. Kantarell
+/// is the only weak Agder result, and steinsopp and kantarell the only ones tested in the north.
 priv fn fixture_report() -> str {
     let habitat = ""
-    let frozen = ""
     let slugs = SLUGS.split(",")
+    let score = "\"n_pos\":193,\"ci95\":[0.547,0.656],\"top_decile_lift\":1.2"
     for i in 0..slugs.len() {
-        let slug = slugs[i]
-        let sep = if i == 0 { "" } else { "," }
         let low = if i == 0 { "0.469" } else { "0.61" }
-        let score = "\"n_pos\":193,\"ci95\":[0.547,0.656],\"top_decile_lift\":1.2"
-        let north = if i == 1 { "\"n_pos\":193,\"pooled_cv\":{\"auc\":0.603,$score},\"zero_shot\":{\"auc\":0.552,$score}" } else { "\"n_pos\":5,\"skipped\":\"few\"" }
-        habitat.push("$sep\"$slug\":{\"northern_norway\":{$north},\"zero_shot_agder_transfer\":{\"n_pos\":20,\"auc\":0.65,\"ci95\":[$low,0.7],\"top_decile_lift\":1.2}}")
-        frozen.push("$sep\"$slug\":{\"northern_norway\":{\"n_pos\":3},\"n_2026_finds\":202,\"habitat_auc\":0.726,\"habitat_ci95\":[0.689,0.765],\"habitat_top_decile_lift\":2.71,\"timing_year_concordance\":0.469,\"timing_week_concordance\":0.579}")
+        let north = if i < 2 { "\"n_pos\":193,\"pooled_cv\":{\"auc\":0.603,$score},\"zero_shot\":{\"auc\":0.654,$score}" } else { "\"n_pos\":5,\"skipped\":\"few\"" }
+        let spatial = "{\"n_pos\":2771,\"arms\":{\"A0\":{\"auc\":0.71},\"A3\":{\"auc\":0.741,\"ci95\":[0.721,0.762],\"top_decile_lift\":2.1}}}"
+        habitat.push("${if i == 0 { "" } else { "," }}\"${slugs[i]}\":{\"spatial_cv\":$spatial,\"northern_norway\":{$north},\"zero_shot_agder_transfer\":{\"n_pos\":20,\"auc\":0.65,\"ci95\":[$low,0.7],\"top_decile_lift\":1.2}}")
     }
-    let counts = "{\"targets_2017_2025\":{\"northern_norway_lat_ge_65_5\":2362},\"targets_2026\":{\"northern_norway_lat_ge_65_5\":256}}"
-    let timing = "{\"all_species\":{\"zero_shot_2017_2025\":{\"n_finds\":2357,\"year\":0.494,\"week\":0.73}}}"
-    "{\"n_targets_2017_2025\":11580,\"n_terrestrial_bg_2017_2025\":9832,\"record_counts\":$counts,\"timing_northern_norway\":$timing,\"habitat\":{$habitat},\"prospective_2026_frozen\":{$frozen}}"
+    // Timing in 2026 has a week, and no year.
+    let season = each_species(slugs, "{\"northern_norway\":{\"n_pos\":3},\"n_2026_finds\":202,\"habitat_auc\":0.726,\"habitat_ci95\":[0.689,0.765],\"habitat_top_decile_lift\":2.71,\"timing_year_concordance\":null,\"timing_week_concordance\":0.579}")
+    let lost = each_species(slugs, "{\"diff\":-0.04}")
+    let gain = "{\"median_auc\":{\"A0\":{\"auc\":0.7161},\"A3\":{\"auc\":0.7318,\"ci95\":[0.7209,0.747]}},\"comparisons\":{\"A3-A0\":{\"median_diff\":0.014897,\"ci95\":[0.010288,0.019406],\"n_species_positive\":16,\"n_species\":16,\"per_species\":{$lost}}}}"
+    let agder = gain.replace("[0.010288,0.019406]", "[-0.002402,0.035775]")
+    let summary = "\"spatial_cv\":$gain,\"loyo\":$gain,\"observer_cv\":$gain,\"agder_zero_shot\":$agder,\"north_zero_shot\":$gain,\"holdout_2026\":$gain"
+    let weeks = timing_test("0.7456", "0.7387", "0.019477,\"median_species_ci95\":[0.013818,0.027197]", slugs)
+    let years = timing_test("0.5601", "0.5655", "0.000661,\"median_species_ci95\":[-0.0093,0.0087]", slugs)
+    let timing = "\"loyo\":{\"week\":$weeks,\"year_raw\":$years},\"l2yo\":{\"year_balanced\":$years},\"holdout_2026\":{\"week\":$weeks},\"north_zero_shot\":{\"year_balanced\":$years}"
+    let counts = "{\"targets_2017_2025\":{\"northern_norway_lat_ge_65_5\":2160},\"targets_2026\":{\"northern_norway_lat_ge_65_5\":239}}"
+    let north = "{\"all_species\":{\"zero_shot_2017_2025\":{\"n_finds\":2152,\"year\":0.48,\"week\":0.79}}}"
+    let gates = "{\"H1\":{\"pass\":false},\"T2\":{\"pass\":false}}"
+    "{\"n_targets_2017_2025\":21961,\"n_terrestrial_bg_2017_2025\":14143,\"record_counts\":$counts,\"timing_northern_norway\":$north,\"habitat\":{$habitat},\"habitat_summary\":{$summary},\"timing\":{$timing},\"prospective_2026\":{$season},\"gates\":$gates}"
+}
+
+/// One validation of the timing. `diff` is the difference to v2 with its interval, and the first species lost.
+priv fn timing_test(now: str, before: str, diff: str, slugs: [str]) -> str {
+    let each = each_species(slugs, "0.71")
+    let gained = each_species(slugs, "0.02").replace("\"${slugs[0]}\":0.02", "\"${slugs[0]}\":-0.01")
+    let level = "\"median_species\":$now,\"median_species_ci95\":[0.5503,0.573],\"pooled\":0.4802,\"pooled_ci95\":[0.45,0.5227]"
+    "{\"arms\":{\"full_model\":{$level,\"per_species\":{$each}},\"v2_recipe\":{\"median_species\":$before},\"later_year_wins\":{\"median_species\":0.556}},\"differences\":{\"full_model - v2_recipe\":{\"median_species\":$diff,\"per_species\":{$gained}}}}"
 }
 
 priv fn manifest_with(list: str) -> str {
@@ -237,12 +255,35 @@ test "method page shows the report's numbers and names weak transfers" {
         let _ = build_site("dist", "https://soppsted.example")?
         let html = std.sys.Fs.read_text("dist/metode/index.html")?
         assert html.contains("0,73 (0,69–0,77)") || html.contains("0,73 (0,69–0,76)")
-        assert html.contains("11\u{a0}580")
+        assert html.contains("21\u{a0}961") && html.contains("14\u{a0}143") && html.contains("0,74 (0,72–0,76)")
         assert html.contains("For kkantarell kan vi ikke utelukke")
         assert html.contains("126\u{a0}448 km²") && html.contains("2 værpunkter")
         // The north, with the species it cannot be tested for.
-        assert html.contains("65,5° N") && html.contains("2\u{a0}362 funn") && html.contains("0,60 (0,55–0,66)")
-        assert html.contains("For kkantarell, ktraktkantarell") && html.contains("riktig uke i 73 %")
+        assert html.contains("65,5° N") && html.contains("2\u{a0}160 funn") && html.contains("0,60 (0,55–0,66)")
+        assert html.contains("For ktraktkantarell, kblek_piggsopp") && html.contains("Riktig uke fant den i 79\u{a0}%")
+        assert html.contains("(0,65 mot 0,69)")
+        // Against v2: a gain with its interval, and how many species it holds for.
+        assert html.contains("+0,015 (0,010–0,019)") && html.contains("+0,016 (−0,002 til 0,036)") || html.contains("+0,015 (−0,002 til 0,036)")
+        assert html.contains("16 av 16") && html.contains("7 av 8")
+    }
+}
+
+test "the method page says what v3 did not manage" {
+    provide { std.sys.MemFs } {
+        write_inputs()?
+        let _ = build_site("dist", "https://soppsted.example")?
+        let html = std.sys.Fs.read_text("dist/metode/index.html")?
+        // Demands that were missed, and that the release was decided afterwards.
+        for part in ["økte med 0,0149, og kravet var 0,015", "økte med 0,0195, og kravet var 0,020", "skulle vi da ha beholdt forrige versjon", "etter at tallene var klare", "0,014–0,027 for uke"] { assert html.contains(part) }
+        // 2026 has been looked at, and has no year to show.
+        assert !html.contains("aldri brukt i treningen") && html.contains("vi kjente resultatene for 2026") && html.contains("sesongen 2027")
+        assert html.contains("Riktig år kan vi ikke måle for 2026")
+        assert html.contains("56\u{a0}% av tilfellene (95 % intervall 55–57\u{a0}%)") && html.contains("landet som helhet")
+
+        // A report where nothing was missed has nothing to confess.
+        std.sys.write_text(REPORT_FILE, fixture_report().replace("\"H1\":{\"pass\":false}", "\"H1\":{\"pass\":true}"))?
+        let _ = build_site("dist", "https://soppsted.example")?
+        assert !std.sys.Fs.read_text("dist/metode/index.html")?.contains("beholdt forrige versjon")
     }
 }
 

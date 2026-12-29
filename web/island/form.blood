@@ -169,7 +169,7 @@ pub fn agreement_text(s: State, f: Form, p: Pick) -> (str, str) {
     let .Some(index) = o.index else {
         return (if s.load is .Failed { "Været for denne dagen kunne ikke hentes." } else { "Henter været for denne dagen …" }, trust)
     }
-    if !(p.ground is .Forest) { return ("Stedet er ikke på skogkartet. Forholdene var ${times(index)} denne dagen.", trust) }
+    if !(p.ground is .Forest) { return ("Stedet er ikke på skogkartet. Forholdene var ${times(index)} en vanlig sesongdag.", trust) }
     if o.habitat is .None { return ("Slår opp stedet …", trust) }
-    ("Soppsted vurderte stedet til ${opinion_text(o)} denne dagen.", trust)
+    ("Soppsted vurderte stedet til ${opinion_text(o)} en vanlig sesongdag.", trust)
 }

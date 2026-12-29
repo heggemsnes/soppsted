@@ -50,8 +50,8 @@ test "the grid gives Python's numbers, and tells the south from the north" {
         assert nearest_cell(c.cells, 60.38, 5.4) == 3 && nearest_cell(c.cells, 69.65, 18.95) == 535
 
         // Kantarell on fresh forest floor, every tenth day from 31 July.
-        let south = [0.2f64, 0.3, 0.5, 0.725, 1.15, 1.525, 1.25, 1.325, 0.725, 0.9, 0.45, 0.0]
-        let north = [0.5f64, 0.825, 1.65, 1.05, 1.35, 0.975, 0.625, 0.675, 0.05, 0.275, 0.15, 0.0]
+        let south = [0.25f64, 0.35, 0.6, 0.775, 1.025, 1.85, 1.475, 1.1, 0.6, 0.775, 0.35, 0.0]
+        let north = [1.2f64, 2.85, 2.375, 2.775, 3.25, 2.7, 1.5, 0.6, 0.05, 0.125, 0.075, 0.0]
         for i in 0..12u64 {
             assert close(g.multiplier(sondeled, 0, .MesicSlope, 60 + i * 10), south[i])
             assert close(g.multiplier(alta, 0, .MesicSlope, 60 + i * 10), north[i])

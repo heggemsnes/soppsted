@@ -20,7 +20,7 @@ Python-pakkene står i [`pyproject.toml`](pyproject.toml). De installeres fra Py
 
 | Kilde | Hva vi bruker | Lisens |
 |---|---|---|
-| [NIBIO SR16](https://kartkatalog.geonorge.no/metadata/5de45872-f534-4e97-840e-3cfd8db04398) | Treslag, alder, bonitet og kronedekning | NLOD |
+| [NIBIO SR16](https://kartkatalog.geonorge.no/metadata/5de45872-f534-4e97-840e-3cfd8db04398) | Treslag, alder, høyde, grunnflate, kronedekning, bonitet og hogstår | NLOD |
 | [NIBIO Markfuktighet (DTW)](https://kartkatalog.geonorge.no/metadata/e8d01d77-af2a-431c-9fa5-5894b7a40074) | Dybde til vann | CC BY 4.0 |
 | [Kartverket, nasjonal høydemodell](https://kartkatalog.geonorge.no/metadata/0f0a0f38-00c4-4213-a9e5-2d861dc4abb0) | Høyde, helning, høstsol og terrengform | Ingen vilkår for tilgang og bruk. Krediteres © Kartverket |
 | [Kartverket, Turrutebasen](https://kartkatalog.geonorge.no/metadata/d1422d17-6d95-4ef1-96ab-8af31744dd63) | Merkede turruter | CC BY 4.0 |

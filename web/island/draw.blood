@@ -182,7 +182,7 @@ priv fn draw_species(s: State, mut v: web.View<Msg>) {
             v.h2 { v => v.text("Velg soppart") }
             v.button { v => v.type_attr("button"); v.class("modal__close"); v.aria_label("Lukk artslisten"); v.on_click(.ToggleSpecies); cross(mut v) }
         }
-        v.p { v => v.class("arts__hint"); v.text("× normalt denne dagen") }
+        v.p { v => v.class("arts__hint"); v.text("Forholdene denne dagen. 1,0× er en vanlig sesongdag for arten her.") }
         v.ul { v =>
             v.aria("labelledby", "art-label")
             for i in 0..s.country.species.len() {
@@ -274,13 +274,14 @@ priv fn preset(label: str, run: soppsted.national.Run, msg: Msg, s: State, mut v
 
 // ── Overview ─────────────────────────────────────────────────────────────────
 
-/// Words for the index, so the number never stands alone.
+/// Words for the index, so the number never stands alone. 1 is an average day of the species' season at that
+/// place, dull June days included, so an ordinary September is often above 1. 3 and up is 2.8 % of the season.
 pub fn verdict(index: f64) -> str {
     if index < 0.05 { "Ingen frukting" }
     else if index < 0.5 { "Lite sopp" }
     else if index < 0.85 { "Under normalt" }
-    else if index < 1.25 { "Omtrent som normalt" }
-    else if index < 2.0 { "Gode forhold" }
+    else if index < 1.5 { "Omtrent som normalt" }
+    else if index < 3.0 { "Gode forhold" }
     else { "Svært gode forhold" }
 }
 
@@ -361,7 +362,7 @@ priv fn draw_season(s: State, mut v: web.View<Msg>) {
         }
         draw_curve(s, s.series[i], mut v)
         let source = cell_text(s, s.place.at)
-        v.p { v => v.class("fine"); v.text(if source.is_empty() { "Vær nær ${s.place_text()}" } else { "Vær nær ${s.place_text()}, $source" }) }
+        v.p { v => v.class("fine"); v.text("Vær nær ${s.place_text()}${if source.is_empty() { "." } else { ", $source" }} 1,0× er en vanlig sesongdag for arten her.") }
         draw_trust(s, index, mut v)
     }
 }
@@ -775,7 +776,7 @@ priv fn draw_facts(s: State, p: Pick, mut v: web.View<Msg>) {
     v.dl { v =>
         v.key("facts")
         v.class("facts")
-        fact(match s.date() { .Some(d) => "Forhold ${soppsted.text.short_date(d)}", .None => "Forhold valgt dato" }, match s.index_at(p, s.species, s.moment) { .Some(x) => "${times(x)} normalt", .None => "henter …" }, mut v)
+        fact(match s.date() { .Some(d) => "Forhold ${soppsted.text.short_date(d)}", .None => "Forhold valgt dato" }, match s.index_at(p, s.species, s.moment) { .Some(x) => "${times(x)} vanlig sesongdag", .None => "henter …" }, mut v)
         fact("Treslag", trees_text(p.trees), mut v)
         fact("Skogbunn", p.class.label(), mut v)
         fact("Kalk", lime_text(p.lime), mut v)

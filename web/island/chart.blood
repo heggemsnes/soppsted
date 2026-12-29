@@ -98,7 +98,7 @@ pub fn draw_curve(s: State, sr: soppsted.national.Cut, mut v: web.View<Msg>) {
             v.attr("max", "${sr.days - 1}")
             v.attr("step", "1")
             v.aria_label("Dato på sesongkurven")
-            v.aria("valuetext", "${soppsted.text.long_date(dates[day])}, ${times(now)} normalt")
+            v.aria("valuetext", "${soppsted.text.long_date(dates[day])}, ${times(now)} en vanlig sesongdag")
             v.value_prop("$day")
             v.on_input(.Day)
         }

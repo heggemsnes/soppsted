@@ -55,7 +55,7 @@ export function parseGrid(buffer, manifest, run) {
   const curves = species * CLASSES * days;
   return {
     cells, species, days,
-    /** How the season stands against a normal one, which is 1. */
+    /** The conditions against an average day of the species' season in that cell, which is 1. */
     multiplier: (cell, sp, cls, day) => bytes[HEADER + ((cell * species + sp) * CLASSES + cls) * days + day] / MULT_SCALE,
     /** Everything about one cell, as `Series.encode` in the core writes it, without the run. */
     slice(cell) {

@@ -158,7 +158,9 @@ const FOREST: str = "59.98,10.75,1,2,130,4,310,120,0.981,14,62,40,81,30,5,9,20,7
 test "the seed alone renders real numbers, the place and the curve" {
     let s = sopp_island.init_state(data(1).seed()?)
     let page = html(s)
-    assert page.contains("2,25×") && page.contains("Svært gode forhold") && page.contains("41 mm regn 14 d") || page.contains("40 mm regn 14 d")
+    assert page.contains("2,25×") && page.contains("Gode forhold") && !page.contains("Svært gode forhold")
+    assert page.contains("41 mm regn 14 d") || page.contains("40 mm regn 14 d")
+    assert page.contains("1,0× er en vanlig sesongdag for arten her.")
     assert page.contains("Vær nær Oslomarka")
     assert page.contains("19. sep. 2026") && page.contains("Modellen har ikke lært av noen funn fra 2026")
     assert page.contains("curve__line")
@@ -297,7 +299,7 @@ test "the report starts with the verdict and follows species and date" {
     // The strip stays on top.
     assert page.find("id=\"art-button\"")? < page.find("Tilbake til kart")?
     assert page.contains("Topp 38 % i Norge") && page.contains("Brukbart kantarellsted")
-    let facts: [str; 7] = ["Forhold 19. sep.", "3,25× normalt", "64\u{a0}%\u{a0}gran · 24\u{a0}%\u{a0}furu · 12\u{a0}%\u{a0}lauv", "Fuktig søkk", "mye", "~120 m", "310 moh."]
+    let facts: [str; 7] = ["Forhold 19. sep.", "3,25× vanlig sesongdag", "64\u{a0}%\u{a0}gran · 24\u{a0}%\u{a0}furu · 12\u{a0}%\u{a0}lauv", "Fuktig søkk", "mye", "~120 m", "310 moh."]
     for f in facts { assert page.contains(f) }
     // The three best of the eight, best first.
     let best = page.split("Passer best her")[1].split("</ol>")[0].clone()
@@ -310,9 +312,18 @@ test "the report starts with the verdict and follows species and date" {
     assert html(s).contains("Under middels i Norge") && html(s).contains("Lite egnet steinsoppsted")
     let asked = send_all(mut s, .Autumn(2024), "", d)
     assert attr_sent(asked, "data-sopp-cells") == "2024|0"
-    assert s.page == .Spot && html(s).contains("Forhold 19. sep.") && html(s).contains("3,25× normalt")
+    assert s.page == .Spot && html(s).contains("Forhold 19. sep.") && html(s).contains("3,25× vanlig sesongdag")
     let back = send(mut s, .Back, "")
     assert s.pick is .None && s.page == .Overview && attr_removed(back, "data-sopp-pick")
+}
+
+test "the words for the conditions change where they should" {
+    let steps: [(f64, str); 11] = [
+        (0.0, "Ingen frukting"), (0.05, "Lite sopp"), (0.49, "Lite sopp"), (0.5, "Under normalt"), (0.84, "Under normalt"),
+        (0.85, "Omtrent som normalt"), (1.49, "Omtrent som normalt"), (1.5, "Gode forhold"), (2.99, "Gode forhold"),
+        (3.0, "Svært gode forhold"), (5.5, "Svært gode forhold"),
+    ]
+    for (index, words) in steps { assert sopp_island.verdict(index) == words }
 }
 
 test "the words fit names of one and two words" {
@@ -336,7 +347,7 @@ test "a trip from the open report is saved with what the model said" {
     assert attr_sent(opened, "data-sopp-form") == "open"
     let form = html(s)
     assert form.contains("role=\"dialog\"") && form.contains("59,98000° N, 10,75000° Ø")
-    assert form.contains("Soppsted vurderte stedet til Topp 38 % og 3,25× denne dagen.")
+    assert form.contains("Soppsted vurderte stedet til Topp 38 % og 3,25× en vanlig sesongdag.")
     assert form.contains("Modellen har ikke lært av noen funn fra 2026") && form.contains("Mengde")
     let _ = send(mut s, .FormName, "  Bekkedalen ")
     let _ = send(mut s, .FormNote, "Under gran")
@@ -368,7 +379,7 @@ test "an empty trip has no amount, and another year loads only that year" {
     assert attr_sent(asked, "data-sopp-cells") == "2025|0"
     assert html(s).contains("Henter været for denne dagen") && html(s).contains("Modellen har lært av funn fra 2025") && !html(s).contains("Mengde")
     let _ = send(mut s, .Series, d.answer("2025|0"))
-    assert html(s).contains("Topp 19 % og 3,25× denne dagen")
+    assert html(s).contains("Topp 19 % og 3,25× en vanlig sesongdag")
     // The map behind stays where it was.
     assert s.view_attr() == "kantarell|2026|8"
     let _ = send(mut s, .FormDate, "2019-09-20")
