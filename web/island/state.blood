@@ -79,6 +79,30 @@ pub enum HotspotList {
     Ready
 }
 
+/// How much of the forest in view is among the best in Norway for the species, in percent.
+@derive(Copy, Eq, Show)
+pub struct Coverage {
+    pub top25: u64
+    pub top5: u64
+}
+
+/// What to tell about a view where the ranking against Norway says little.
+@derive(Copy, Eq, Show)
+pub enum Nudge {
+    /// Ranked within the view, which is easy to forget.
+    Local
+    /// So much of the forest is good that nothing stands out. Percent in the top 25 %.
+    Crowded(u64)
+    /// Hardly any forest here is in the top 25 %.
+    Sparse
+}
+
+/// From these shares in the top 25 and 5 %, a view is crowded. Kantarell in Kristiansand has 54 and 4.
+const CROWDED_TOP25: u64 = 60
+const CROWDED_TOP5: u64 = 20
+/// Below this share in the top 25 %, it is sparse.
+const SPARSE_TOP25: u64 = 3
+
 /// Where the weather on the page is from: the middle of the map, or the point last opened.
 pub struct Place {
     pub at: soppsted.geo.LatLon
@@ -187,6 +211,8 @@ pub struct State {
     pub style: Style
     pub hotspots: Vec<Hotspot>
     pub hotspot_list: HotspotList
+    /// Nothing before the map has answered, from far out, and where there is little forest.
+    pub view_coverage: Option<Coverage>
     pub pick: Option<Pick>
     pub form: Option<Form>
     pub book: soppsted.diary.Book
@@ -246,6 +272,8 @@ pub enum Msg {
     ToggleRoads
     ToggleTrails
     Hotspots
+    /// How much of the forest in view is among the best in Norway.
+    Coverage
     GoTo(u64)
     Picked
     /// Takes the open point away, and goes back to the overview.
@@ -336,6 +364,7 @@ pub fn init_state(seed: str) -> State {
         style: Style { look: .Zones, opacity: OPACITY, roads: .None, trails: .None, roads_on: false, trails_on: false }
         hotspots: []
         hotspot_list: .Waiting
+        view_coverage: .None
         pick: .None
         form: .None
         book: soppsted.diary.Book.empty()
@@ -425,6 +454,15 @@ pub fn State.map_choices(s: State) -> u64 {
     if s.style.roads.is_some() { n += 1 }
     if s.style.trails.is_some() { n += 1 }
     n
+}
+
+/// What the page says about how the forest in view is ranked. Nothing on an ordinary view.
+pub fn State.nudge(s: State) -> Option<Nudge> {
+    if s.filter.regional_relative { return .Some(.Local) }
+    let .Some(c) = s.view_coverage else { return .None }
+    if c.top25 < SPARSE_TOP25 { return .Some(.Sparse) }
+    let crowded = c.top25 >= CROWDED_TOP25 || c.top5 >= CROWDED_TOP5
+    if crowded && !(s.filter.tier is .Top2) { .Some(.Crowded(c.top25)) } else { .None }
 }
 
 // ── Telling the map ──────────────────────────────────────────────────────────
@@ -569,6 +607,7 @@ pub fn on(mut s: State, move msg: Msg, ev: web.Event, mut cmds: web.Cmds<Msg>) {
         .Moved => {
             if parse_place(ev.value) is .Some(p) {
                 s.place.zoom = p.zoom
+                if p.zoom < HOTSPOT_MIN_ZOOM { s.view_coverage = .None }
                 // The open report is about its own place, wherever the map is dragged.
                 if s.pick.is_none() { move_to(mut s, p.at, p.name, mut cmds) }
             }
@@ -601,6 +640,7 @@ pub fn on(mut s: State, move msg: Msg, ev: web.Event, mut cmds: web.Cmds<Msg>) {
             if i < s.country.species.len() && i != s.species {
                 s.hotspots = []
                 s.hotspot_list = .Waiting
+                s.view_coverage = .None
                 s.species = i
                 publish_view(s, mut cmds)
             }
@@ -688,6 +728,7 @@ pub fn on(mut s: State, move msg: Msg, ev: web.Event, mut cmds: web.Cmds<Msg>) {
                 s.hotspot_list = .Ready
             }
         }
+        .Coverage => s.view_coverage = parse_coverage(ev.value),
         .GoTo(i) => {
             // The map answers with the point, which opens it.
             if i < s.hotspots.len() { cmds.set_doc_attr("data-sopp-pick", "${point_attr(s.hotspots[i].at)},$CLOSE_ZOOM,best") }
@@ -975,6 +1016,15 @@ pub fn parse_hotspots(raw: str) -> Option<Vec<Hotspot>> {
         })
     }
     .Some(out)
+}
+
+/// `cells,pct25,pct5`: the forest cells in view, and how many percent of them are in the top 25 and 5 % in
+/// Norway. Empty where the map has nothing to say.
+pub fn parse_coverage(raw: str) -> Option<Coverage> {
+    let .Some(f) = numbers(raw) else { return .None }
+    if f.len() != 3 || f[0] < 1.0 { return .None }
+    for pct in f.slice(1, 3) { if pct < 0.0 || pct > 100.0 { return .None } }
+    .Some(Coverage { top25: f[1].to_u64(), top5: f[2].to_u64() })
 }
 
 /// Fields before the habitat values in a pick message.

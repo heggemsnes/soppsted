@@ -167,8 +167,12 @@ priv fn draw_legend(mut v: web.View<web.NoMsg>) {
     v.div { v =>
         v.class("legend")
         v.ul { v =>
+            v.id("legend-zones")
             v.class("legend__zones")
             v.aria_label("Hvor god skogen er, mot resten av landet")
+            // Shown by map-bridge.js when the map is ranked within the view, and when it only has the top 2 %.
+            v.li { v => v.class("legend__local"); v.text("Lokalt:") }
+            v.li { v => v.class("zone zone--2"); v.text("Topp 2 %") }
             v.li { v => v.class("zone zone--5"); v.text("Topp 5 %") }
             v.li { v => v.class("zone zone--10"); v.text("10 %") }
             v.li { v => v.class("zone zone--25"); v.text("25 %") }

@@ -135,7 +135,11 @@ test "only the map page ships scripts, and every page is styled Norwegian" {
         assert home.contains("Registrer sopp") && home.contains("src=\"/assets/panel.")
         assert home.contains("etter åtte norske matsopper")
         for name in ["street", "topo", "satellite", "sharp", "hybrid"] { assert home.contains("data-basemap=\"$name\"") }
-        for part in ["data-terrain=\"3d\"", "id=\"nib\"", "id=\"rail-tab\"", "Rutenett", "Synlighet"] { assert home.contains(part) }
+        for part in ["data-terrain=\"3d\"", "id=\"nib\"", "id=\"rail-tab\"", "Rutenett", "Synlighet", "Rangér lokalt"] { assert home.contains(part) }
+        // The key has what map-bridge.js shows for each ranking, and nobody is told anything before there is a view.
+        for part in ["id=\"legend-zones\"", ">Lokalt:</li>", ">Topp 2 %</li>", ">Topp 5 %</li>", "id=\"sopp-coverage\""] { assert home.contains(part) }
+        assert !home.contains("class=\"nudge\"")
+        assert !home.contains("Relativt") && !std.sys.Fs.read_text("dist/metode/index.html")?.contains("Relativt")
 
         let still: [str; 3] = ["dist/metode/index.html", "dist/personvern/index.html", "dist/404.html"]
         for path in still {

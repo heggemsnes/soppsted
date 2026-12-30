@@ -4,9 +4,9 @@ namespace soppsted.filter
 
 /// How good a habitat must be.
 @derive(Copy, Eq, Show)
-pub enum Tier { All, Good, Top10, Top5 }
+pub enum Tier { All, Good, Top10, Top5, Top2 }
 
-pub const ALL_TIERS: [Tier; 4] = [Tier.All, Tier.Good, Tier.Top10, Tier.Top5]
+pub const ALL_TIERS: [Tier; 5] = [Tier.All, Tier.Good, Tier.Top10, Tier.Top5, Tier.Top2]
 
 pub fn Tier.label(t: Tier) -> str {
     match t {
@@ -14,6 +14,7 @@ pub fn Tier.label(t: Tier) -> str {
         .Good => "Topp 25 %"
         .Top10 => "Topp 10 %"
         .Top5 => "Topp 5 %"
+        .Top2 => "Topp 2 %"
     }
 }
 
@@ -24,6 +25,7 @@ pub fn Tier.index(t: Tier) -> u64 {
         .Good => 1
         .Top10 => 2
         .Top5 => 3
+        .Top2 => 4
     }
 }
 
@@ -69,17 +71,17 @@ pub struct Filter {
 /// see as `p` %.
 pub fn raw_percent(p: u64) -> u8 { ((p * 255 + 50) / 100).to_u8() }
 
-/// The 50th, 90th and 95th habitat percentile as raster values, for a region that does not state its
-/// own.
-pub fn national() -> [u8; 3] { [raw_percent(50), raw_percent(90), raw_percent(95)] }
+/// The 50th, 90th, 95th and 98th habitat percentile as raster values, for a region that does not state
+/// its own.
+pub fn national() -> [u8; 4] { [raw_percent(50), raw_percent(90), raw_percent(95), raw_percent(98)] }
 
-/// The habitat values where the top 25, 10 and 5 % start. The bundle has no regional 75th
-/// percentile, so it is read off a line from the 50th to the 90th.
-pub fn tier_floors(relative: bool, region_values: [u8; 3]) -> [u8; 3] {
-    if !relative { return [raw_percent(75), raw_percent(90), raw_percent(95)] }
+/// The habitat values where the top 25, 10, 5 and 2 % start. The map outlines the first three. A region
+/// has no 75th percentile, so it is read off a line from the 50th to the 90th.
+pub fn tier_floors(relative: bool, region_values: [u8; 4]) -> [u8; 4] {
+    if !relative { return [raw_percent(75), raw_percent(90), raw_percent(95), raw_percent(98)] }
     let (p50, p90) = (region_values[0].to_u64(), region_values[1].to_u64())
     let p75 = if p90 > p50 { p50 + ((p90 - p50) * 5 + 4) / 8 } else { p50 }
-    [p75.to_u8(), region_values[1], region_values[2]]
+    [p75.to_u8(), region_values[1], region_values[2], region_values[3]]
 }
 
 /// Metres to a trail are stored in tens; the last value also stands for everything beyond it.
@@ -109,10 +111,10 @@ pub fn Rule.everything() -> Rule { Filter {}.rule(national()) }
 /// The lowest raster byte that is at least `pct` % cover.
 priv fn cover_floor(pct: u64) -> u8 { ((pct * 255 + 99) / 100).to_u8() }
 
-pub fn Filter.rule(f: Filter, region_values: [u8; 3]) -> Rule {
+pub fn Filter.rule(f: Filter, region_values: [u8; 4]) -> Rule {
     let floors = tier_floors(f.regional_relative, region_values)
     Rule {
-        min_habitat: match f.tier { .All => 0, .Good => floors[0], .Top10 => floors[1], .Top5 => floors[2] }
+        min_habitat: match f.tier { .All => 0, .Good => floors[0], .Top10 => floors[1], .Top5 => floors[2], .Top2 => floors[3] }
         classes: match f.moisture { .None => 15, .Some(m) => 1 << m.index() }
         min_broadleaf: if f.forest is .Broadleaf { cover_floor(25) } else { 0 }
         min_spruce: if f.forest is .Spruce { cover_floor(45) } else { 0 }
@@ -156,9 +158,9 @@ pub fn Rule.admits(r: Rule, c: Facts) -> bool {
     (r.classes >> std.num.min<u64>(c.class.to_u64(), 3)) & 1 == 1
 }
 
-/// `min_habitat,classes,min_broadleaf,min_spruce,hide_clearcut,trail_below` and the three tier
-/// floors: what the website's map script needs.
-pub fn Filter.encode(f: Filter, region_values: [u8; 3]) -> str {
+/// `min_habitat,classes,min_broadleaf,min_spruce,hide_clearcut,trail_below` and the floors of the top 25,
+/// 10 and 5 %, which the map outlines. The top 2 % has no outline of its own, only a `min_habitat`.
+pub fn Filter.encode(f: Filter, region_values: [u8; 4]) -> str {
     let r = f.rule(region_values)
     let t = tier_floors(f.regional_relative, region_values)
     "${r.min_habitat},${r.classes},${r.min_broadleaf},${r.min_spruce},${if r.hide_clearcut { "1" } else { "0" }},${r.trail_below},${t[0]},${t[1]},${t[2]}"
@@ -166,7 +168,7 @@ pub fn Filter.encode(f: Filter, region_values: [u8; 3]) -> str {
 
 /// `encode` for a map without regions: the limits against all of Norway, then the tier's number, 1 if
 /// it should be ranked within the view, `min_pine` and `min_deciduous`. Only the map script sees the forest
-/// in view, so it finds those three floors itself, and the habitat limit is floor `tier - 1`.
+/// in view, so it finds those four floors itself, and the habitat limit is floor `tier - 1`.
 pub fn Filter.encode_for_view(f: Filter) -> str {
     let countrywide = f
     countrywide.regional_relative = false

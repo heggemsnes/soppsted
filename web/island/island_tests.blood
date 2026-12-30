@@ -530,10 +530,76 @@ test "every filter reaches the map, and reset keeps the tier" {
     let _ = send(mut s, .ToggleFilters, "")
     assert s.filters_open
     // Says what the switch does before anyone has tried it.
-    assert !s.filter.hide_clearcut && html(s).contains("Skjul hogst fjerner skog som er hogd de siste 10 årene.")
+    assert !s.filter.hide_clearcut && html(s).contains("Skjul hogst fjerner skog hogd de siste 10 årene. Rangér lokalt viser beste skog i kartutsnittet i stedet for hele Norge.")
     let _ = send(mut s, .Tier(.Top5), "")
     assert rule_sent(send(mut s, .ToggleRelative, "")) == "242,15,0,0,0,256,191,230,242,3,1,0,0"
-    assert html(s).contains("resten av kartutsnittet")
+    assert html(s).contains("<span>Lokalt</span>") && !html(s).contains("Relativt")
+    assert rule_sent(send(mut s, .Tier(.Top2), "")) == "250,15,0,0,0,256,191,230,242,4,1,0,0"
+    assert rule_sent(send(mut s, .ToggleRelative, "")) == "250,15,0,0,0,256,191,230,242,4,0,0,0"
+    assert html(s).contains("<span>Topp 2 %</span>") && !html(s).contains("<span>Lokalt</span>")
+    for label in ["Alle", "25 %", "10 %", "5 %", "2 %"] { assert html(s).contains(">$label</button>") }
+}
+
+const CROWDED: str = "Her er 73 % av skogen i topp 25 % for Norge."
+const LOCAL: str = "Viser beste skog i utsnittet (ikke hele Norge)."
+const SPARSE: str = "Nesten ingen skog her når topp 25 % i Norge."
+
+test "a crowded view offers to rank locally, and leads back to all of Norway" {
+    let s = ready()?
+    assert !html(s).contains("class=\"nudge\"")
+    let _ = send(mut s, .Coverage, "412000,73,33")
+    assert html(s).contains(CROWDED) && html(s).contains(">Bare topp 2 %</button>")
+    assert rule_sent(send(mut s, .ToggleRelative, "")) == "0,15,0,0,0,256,191,230,242,0,1,0,0"
+    assert html(s).contains(LOCAL) && html(s).contains(">Hele Norge</button>") && !html(s).contains(CROWDED)
+    // The report still says where the place stands in Norway.
+    let _ = send(mut s, .Picked, FOREST)
+    assert html(s).contains(" i Norge") && !html(s).contains(LOCAL)
+    let _ = send(mut s, .Back, "")
+    let _ = send(mut s, .ToggleRelative, "")
+    assert html(s).contains(CROWDED)
+    assert rule_sent(send(mut s, .Tier(.Top2), "")) == "250,15,0,0,0,256,191,230,242,4,0,0,0"
+    assert s.nudge() is .None && !html(s).contains("class=\"nudge\"")
+}
+
+test "a view with hardly any good forest offers the best of it" {
+    let s = ready()?
+    let _ = send(mut s, .Coverage, "52000,1,0")
+    assert html(s).contains(SPARSE) && html(s).contains(">Vis beste lokalt</button>") && !html(s).contains("Bare topp 2 %")
+    // A stricter tier does not help here.
+    let _ = send(mut s, .Tier(.Top2), "")
+    assert s.nudge() == .Some(.Sparse)
+    let _ = send(mut s, .ToggleRelative, "")
+    assert s.nudge() == .Some(.Local)
+}
+
+test "an ordinary view says nothing, and neither does one the map knows too little about" {
+    let s = ready()?
+    // An ordinary view, and both sides of each limit.
+    for (raw, said) in [("9000,33,4", false), ("9000,59,9", false), ("9000,59,19", false), ("9000,60,9", true), ("9000,57,28", true), ("9000,3,0", false), ("9000,2,0", true)] {
+        let _ = send(mut s, .Coverage, raw)
+        assert s.nudge().is_some() == said
+    }
+    for raw in ["", "9000,73", "9000,x,33", "0,73,33", "9000,101,33", "9000,73,-1"] {
+        let _ = send(mut s, .Coverage, "9000,73,33")
+        let _ = send(mut s, .Coverage, raw)
+        assert s.view_coverage is .None && s.nudge() is .None
+    }
+}
+
+test "what is known about a view goes with the species, and when the map is zoomed out" {
+    let s = ready()?
+    let _ = send(mut s, .Coverage, "9000,73,33")
+    let _ = send(mut s, .Moved, "58.2,8.1,8,")
+    assert s.nudge() == .Some(.Crowded(73))
+    let _ = send(mut s, .Moved, "58.2,8.1,7.99,")
+    assert s.nudge() is .None
+    let _ = send(mut s, .Coverage, "9000,73,33")
+    let _ = send(mut s, .Species(1), "")
+    assert s.nudge() is .None
+    // Ranked locally, the page says so from any distance.
+    let _ = send(mut s, .ToggleRelative, "")
+    let _ = send(mut s, .Moved, "65,15,5,")
+    assert s.nudge() == .Some(.Local)
 }
 
 test "style, strength, roads and trails reach the map, which says what it draws" {

@@ -9,7 +9,7 @@ pub fn probe_heat(habitat: u32, multiplier: f64) -> u32 {
     c.r.to_u32() | (c.g.to_u32() << 8) | (c.b.to_u32() << 16) | (c.a.to_u32() << 24)
 }
 
-/// Whether a filter lets a cell through. `choice` picks the filter: tier (0..3), relative, clearcut,
+/// Whether a filter lets a cell through. `choice` picks the filter: tier (0..4), relative, clearcut,
 /// trail (0, 300 or 600 m), moisture (0 is all) and forest, as mixed digits. `cell` holds habitat,
 /// class, broadleaf and the forest flag in its bytes, and `trees` a pixel of the SR16 archive.
 @export("probe_admits")
@@ -22,12 +22,9 @@ pub fn probe_admits(choice: u32, cell: u32, trail: u32, trees: u32) -> u32 {
     if filter_of(choice).rule(PROBE_FLOORS).admits(facts) { 1 } else { 0 }
 }
 
-/// Number `i` of the same filter as the map script gets it.
-@export("probe_rule")
-pub fn probe_rule(choice: u32, i: u32) -> f64 {
-    let parts = filter_of(choice).encode(PROBE_FLOORS).split(",")
-    std.num.parse_f64(parts[i.to_u64()]) ?? std.f64.NAN
-}
+/// Where tier `i + 1` starts in the made-up region of `probe_admits`.
+@export("probe_floor")
+pub fn probe_floor(i: u32) -> u32 { soppsted.filter.tier_floors(true, PROBE_FLOORS)[i.to_u64() % 4].to_u32() }
 
 /// Number `i` of `Filter.encode_for_view`, which knows nothing about the forest in view.
 @export("probe_view_rule")
@@ -36,18 +33,18 @@ pub fn probe_view_rule(choice: u32, i: u32) -> f64 {
     std.num.parse_f64(parts[i.to_u64()]) ?? std.f64.NAN
 }
 
-const PROBE_FLOORS: [u8; 3] = [120, 200, 221]
+const PROBE_FLOORS: [u8; 4] = [120, 200, 221, 236]
 
 priv fn filter_of(choice: u32) -> soppsted.filter.Filter {
     let c = choice.to_u64()
-    let moisture = c / 48 % 5
+    let moisture = c / 60 % 5
     soppsted.filter.Filter {
-        tier: soppsted.filter.ALL_TIERS[c % 4],
-        regional_relative: c / 4 % 2 == 1,
-        hide_clearcut: c / 8 % 2 == 1,
-        max_trail_m: c / 16 % 3 * 300,
+        tier: soppsted.filter.ALL_TIERS[c % 5],
+        regional_relative: c / 5 % 2 == 1,
+        hide_clearcut: c / 10 % 2 == 1,
+        max_trail_m: c / 20 % 3 * 300,
         moisture: if moisture == 0 { .None } else { .Some(soppsted.MoistureClass.from_index(moisture - 1)) },
-        forest: soppsted.filter.ALL_FORESTS[c / 240 % 5],
+        forest: soppsted.filter.ALL_FORESTS[c / 300 % 5],
     }
 }
 
@@ -79,6 +76,6 @@ pub fn root(flag: u32) -> f64 {
     if flag == 0 { return 0.0 }
     let empty: [u8; 1] = ['0']
     probe_heat(flag, 1.0).to_f64()
-        + probe_admits(flag, flag, flag, flag).to_f64() + probe_rule(flag, 0)
+        + probe_admits(flag, flag, flag, flag).to_f64() + probe_floor(flag).to_f64()
         + probe_view_rule(flag, 0) + probe_cells(empty, 60.0, 10.0, 0) + probe_grid(empty, 0, 0, 0, 0)
 }

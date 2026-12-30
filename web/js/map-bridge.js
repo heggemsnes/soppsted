@@ -2,8 +2,8 @@
 //
 //   island -> here   `data-sopp-view`, `-filter`, `-look`, `-cells`, `-spots`, `-pick`, `-locate` and
 //                    `-retry` on <html>
-//   here -> island   the hidden inputs #sopp-country, -series, -place, -pick, -hotspots, -overlays,
-//                    -not-located and -diary, each followed by a `change` event
+//   here -> island   the hidden inputs #sopp-country, -series, -place, -pick, -hotspots, -coverage,
+//                    -overlays, -not-located and -diary, each followed by a `change` event
 //
 // The island owns everything about mushrooms, and the numbers and the diary work without a map. This
 // file fetches for it, draws, and reports back. It owns where the map is and how it looks.
@@ -289,7 +289,7 @@ async function start(container, base) {
   };
 
   const speciesIndex = (slug) => forest.manifest.species.findIndex((s) => s.slug === slug);
-  let floors = null; // where the top 25, 10 and 5 % of the forest in view start
+  let floors = null; // where the top 25, 10, 5 and 2 % of the forest in view start
 
   /** Draws what the island asks for. */
   async function showScene() {
@@ -328,9 +328,10 @@ async function start(container, base) {
       const found = forest.floors(window);
       if (found && String(found) !== String(floors)) { floors = found; await showScene(); return; } // which settles again
     }
-    if (zoom < PATCHES_FROM) { tell("sopp-hotspots", ""); return; }
+    if (zoom < PATCHES_FROM) { tell("sopp-coverage", ""); tell("sopp-hotspots", ""); return; }
     await forest.load([...forest.drawnFrom(), forest.manifest.tiles.archives.terrain], visible, signal);
     if (signal.aborted || forest.scene !== scene) return;
+    tell("sopp-coverage", forest.coverage(window));
     const began = performance.now();
     tell("sopp-hotspots", forest.patches(window));
     root.dataset.soppPatchesMs = (performance.now() - began).toFixed(0);
@@ -416,11 +417,18 @@ async function start(container, base) {
     showLayers();
   }
 
+  /** The key says what the zones are ranked against, and names the top 2 % when only that is drawn. */
+  function showLegend() {
+    const { relative, tier } = ruleFor(root.getAttribute("data-sopp-filter"), null);
+    Object.assign(stage.dataset, { legend: style.look, rank: relative ? "local" : "national", tier });
+    document.getElementById("legend-zones").setAttribute("aria-label", `Hvor god skogen er, mot resten av ${relative ? "utsnittet" : "landet"}`);
+  }
+
   /** Style, strength, roads and trails, from the switches in the island. */
   function showLook() {
     const before = style;
     style = parseLook(root.getAttribute("data-sopp-look"));
-    stage.dataset.legend = style.look;
+    showLegend();
     map.setPaintProperty("heat", "raster-opacity", style.opacity);
     if (style.look !== before.look) showScene();
     if (style.roads !== before.roads || style.trails !== before.trails) showLayers();
@@ -650,7 +658,7 @@ async function start(container, base) {
 
   listen({
     "data-sopp-view": showScene,
-    "data-sopp-filter": showScene,
+    "data-sopp-filter": () => { showLegend(); showScene(); },
     "data-sopp-spots": showSpots,
     "data-sopp-pick": showPick,
     "data-sopp-look": showLook,
@@ -658,7 +666,7 @@ async function start(container, base) {
   });
   addEventListener("storage", ({ key: name, newValue }) => { if (name === DIARY_KEY) tell("sopp-diary", newValue ?? ""); });
   showLayers();
-  stage.dataset.legend = style.look;
+  showLegend();
   showScene();
   showSpots();
   if (root.hasAttribute("data-sopp-pick")) showPick();

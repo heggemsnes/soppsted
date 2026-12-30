@@ -73,6 +73,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
         channel("sopp-place", .Moved, mut v)
         channel("sopp-pick", .Picked, mut v)
         channel("sopp-hotspots", .Hotspots, mut v)
+        channel("sopp-coverage", .Coverage, mut v)
         channel("sopp-overlays", .Overlays, mut v)
         channel("sopp-not-located", .NotLocated, mut v)
         channel("sopp-diary", .DiaryChanged, mut v)
@@ -315,6 +316,7 @@ priv fn draw_overview(s: State, mut v: web.View<Msg>) {
         v.aria_label("Oversikt")
         draw_missed(s, mut v)
         draw_season(s, mut v)
+        draw_nudge(s, mut v)
         v.div { v =>
             v.key("rows")
             v.class("rows")
@@ -406,6 +408,30 @@ priv fn draw_missing(s: State, mut v: web.View<Msg>) {
     }
 }
 
+/// One line where the ranking needs a word, with the way to another. Not there on an ordinary view.
+priv fn draw_nudge(s: State, mut v: web.View<Msg>) {
+    let .Some(nudge) = s.nudge() else { return }
+    v.div { v =>
+        v.key("nudge")
+        v.class("nudge")
+        v.p { v =>
+            v.text(match nudge {
+                .Local => "Viser beste skog i utsnittet (ikke hele Norge)."
+                .Crowded(pct) => "Her er $pct % av skogen i topp 25 % for Norge."
+                .Sparse => "Nesten ingen skog her når topp 25 % i Norge."
+            })
+        }
+        v.div { v =>
+            nudge_button(match nudge { .Local => "Hele Norge", .Crowded(_) => "Rangér lokalt", .Sparse => "Vis beste lokalt" }, .ToggleRelative, mut v)
+            if nudge is .Crowded(_) { nudge_button("Bare topp 2 %", .Tier(.Top2), mut v) }
+        }
+    }
+}
+
+priv fn nudge_button(label: str, msg: Msg, mut v: web.View<Msg>) {
+    v.button { v => v.type_attr("button"); v.class("ctl"); v.on_click(msg); v.text(label) }
+}
+
 /// A row that folds out. `summary` is on the right, or under the title when it is `chips`.
 priv fn disclosure(id: str, title: str, open: bool, msg: Msg, chips: Vec<str>, summary: str, mut v: web.View<Msg>) {
     v.button { v =>
@@ -489,7 +515,7 @@ priv fn trail_text(metres: u64) -> str {
 priv fn filter_chips(s: State) -> Vec<str> {
     let f = s.filter
     let out: Vec<str> = [if f.tier is .All { "All skog" } else { f.tier.label() }]
-    if f.regional_relative { out.push("Relativt") }
+    if f.regional_relative { out.push("Lokalt") }
     if f.hide_clearcut { out.push("Uten hogst") }
     if f.max_trail_m > 0 { out.push("Nær sti") }
     if f.moisture is .Some(m) { out.push(m.label()) }
@@ -513,15 +539,14 @@ priv fn draw_filters(s: State, mut v: web.View<Msg>) {
             v.class("fold__body")
             v.hidden(!s.filters_open)
             choices("Voksesteder", { v =>
-                for t in soppsted.filter.ALL_TIERS { choice(f.tier == t, if t is .Top10 { "10 %" } else if t is .Top5 { "5 %" } else { t.label() }, .Tier(t), mut v) }
+                for t in soppsted.filter.ALL_TIERS { choice(f.tier == t, t.label().replace("Topp ", ""), .Tier(t), mut v) }
             }, mut v)
             v.div { v =>
                 v.class("switches")
-                switch(f.regional_relative, "Relativt", .ToggleRelative, mut v)
+                switch(f.regional_relative, "Rangér lokalt", .ToggleRelative, mut v)
                 switch(f.hide_clearcut, "Skjul hogst", .ToggleClearcut, mut v)
             }
-            v.p { v => v.key("clearcut"); v.class("fine"); v.text("Skjul hogst fjerner skog som er hogd de siste 10 årene.") }
-            if f.regional_relative { v.p { v => v.key("relative"); v.class("fine"); v.text("Skogen rangeres mot resten av kartutsnittet, ikke mot hele Norge.") } }
+            v.p { v => v.key("switched"); v.class("fine"); v.text("Skjul hogst fjerner skog hogd de siste 10 årene. Rangér lokalt viser beste skog i kartutsnittet i stedet for hele Norge.") }
             choices("Nær sti", { v =>
                 for m in TRAIL_STEPS { choice(f.max_trail_m == m, if m == 0 { "Alle" } else { "< $m m" }, .TrailWithin(m), mut v) }
             }, mut v)

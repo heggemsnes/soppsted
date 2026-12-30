@@ -113,13 +113,14 @@ export function parseRule(attr) {
 /** Whether the rule asks for a kind of tree. Those are in an archive of their own, from NIBIO's SR16. */
 export const needsTrees = (rule) => rule.minSpruce > 0 || rule.minPine > 0 || rule.minDeciduous > 0;
 
-/** The same rule with other limits for the top 25, 10 and 5 %, for ranking within the view. */
-export const withFloors = (rule, floors) => ({ ...rule, floors, minHabitat: rule.tier === 0 ? 0 : floors[rule.tier - 1] });
+/** The same rule with other limits for the top 25, 10, 5 and 2 %, for ranking within the view. The first
+ * three are outlined on the map. */
+export const withFloors = (rule, floors) => ({ ...rule, floors: floors.slice(0, 3), minHabitat: rule.tier === 0 ? 0 : floors[rule.tier - 1] });
 
-/** Where the top 25, 10 and 5 % start, from how many cells there are of each habitat value. */
+/** Where the top 25, 10, 5 and 2 % start, from how many cells there are of each habitat value. */
 export function floorsOf(counts) {
   const total = counts.reduce((a, b) => a + b, 0);
-  return [0.25, 0.1, 0.05].map((share) => {
+  return [0.25, 0.1, 0.05, 0.02].map((share) => {
     let above = 0, h = 256;
     while (h > 1 && above + counts[h - 1] <= share * total) above += counts[--h];
     return Math.min(255, h);

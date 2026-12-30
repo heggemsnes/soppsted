@@ -10,6 +10,10 @@ export const MIN_Z = 5, MAX_Z = 11;
 /** The conditions, as a multiple of an average in-season day, where the zones start to show and where they
  * glow fully. In-season days reach 4 less than 1 % of the time, so a good September week still has room to grow. */
 const QUIET = 0.15, BUMPER = 4.0;
+/** Where the top 25 and 5 % of all Norwegian forest start, whatever the map is ranked against. */
+const [NATIONAL_25, , NATIONAL_5] = parseRule("").floors;
+/** Fewer forest cells than this say nothing about a view. */
+const ENOUGH_FOREST = 200;
 
 const aborted = () => Object.assign(new Error("not needed any more"), { name: "AbortError" });
 
@@ -211,17 +215,30 @@ export class Forest {
     return out;
   }
 
-  /** The habitat values where the top 25, 10 and 5 % of the forest in the window start, or null
-   * where there is none. */
-  floors(window) {
+  /** How many forest cells in the window there are of each habitat value. */
+  counts(window) {
     const { species } = this.scene, channel = species % 4, counts = new Array(256).fill(0);
-    let total = 0;
     this.eachRow(window, (at, i, length) => {
       const site = this.store.get(this.manifest.tiles.archives.meta, ...at), habitat = this.store.get(this.habitatOf(species), ...at);
       if (!site || !habitat) return;
-      for (let k = i; k < i + length; k++) if (site[k * 4 + 3] !== 0) { counts[habitat[k * 4 + channel]]++; total++; }
+      for (let k = i; k < i + length; k++) if (site[k * 4 + 3] !== 0) counts[habitat[k * 4 + channel]]++;
     });
-    return total === 0 ? null : floorsOf(counts);
+    return counts;
+  }
+
+  /** The habitat values where the top 25, 10, 5 and 2 % of the forest in the window start, or null
+   * where there is none. */
+  floors(window) {
+    const counts = this.counts(window);
+    return counts.some((n) => n > 0) ? floorsOf(counts) : null;
+  }
+
+  /** `cells,pct25,pct5`: the forest cells in the window, and how many percent of them are in the top 25
+   * and 5 % in Norway. Empty where there is too little forest to say. */
+  coverage(window) {
+    const counts = this.counts(window), from = (h) => counts.slice(h).reduce((a, b) => a + b, 0), total = from(0);
+    if (total < ENOUGH_FOREST) return "";
+    return [total, ...[NATIONAL_25, NATIONAL_5].map((h) => Math.round((from(h) / total) * 100))].join();
   }
 
   /** Calls `row(tile, first cell in it, length, column and row in the window)` for every run of cells. */

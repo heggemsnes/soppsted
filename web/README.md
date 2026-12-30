@@ -91,6 +91,7 @@ WASM-øya håndterer tilstand, arter, filtre og dagbok, mens `map-bridge.js` sty
 | `#sopp-place` | `lat,lon,zoom,navn` når kartet har stoppet |
 | `#sopp-pick` | `lat,lon,flagg,klasse,dybde_cm,kalk,høyde_m,sti_m,sol,naturskog,h0..h{N-1},furu,lauv,gran,kartlagt`. −1 betyr ikke hentet |
 | `#sopp-hotspots` | `lat,lon,daa,habitat,sti_m` for hver av de beste flekkene, skilt med `\|` |
+| `#sopp-coverage` | `skogruter,pct25,pct5`: hvor mye av skogen i utsnittet som er i topp 25 og 5 % i Norge. Tomt lenger ut enn zoom 8 og ved færre enn 200 skogruter |
 | `#sopp-overlays` | `veier,stier` slik kartet viser dem, `0` eller `1` |
 | `#sopp-not-located` | Hvorfor posisjonen ikke ble funnet |
 | `#sopp-diary` | Dagboken slik en annen fane nettopp lagret den |
@@ -98,7 +99,7 @@ WASM-øya håndterer tilstand, arter, filtre og dagbok, mens `map-bridge.js` sty
 
 ## Slik tegnes sonene
 
-- **Soner** jevner ut andelen ruter i topp 25, 10 og 5 % over naboene, og tegner omrisset der minst 36 % av skogen rundt når grensen. En enkelt god rute får ikke egen sone.
+- **Soner** jevner ut andelen ruter i topp 25, 10 og 5 % over naboene, og tegner omrisset der minst 36 % av skogen rundt når grensen. En enkelt god rute får ikke egen sone. «Topp 2 %» har ingen egen farge, men viser bare skogen over den grensen.
 - **Mykt** fargelegger den utjevnede poengsummen.
 - **Rutenett** viser hver rute som den er.
 

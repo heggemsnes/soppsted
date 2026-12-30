@@ -430,6 +430,31 @@ describe("wasm island", () => {
     expect(sheetOf(root)).toEqual(["season", "compact"]);
   });
 
+  test("a crowded view leads to the local ranking and back, or to the top 2 %", async () => {
+    const { root, tell, press, html } = await mount(), rule = () => html.getAttribute("data-sopp-filter").split(",").map(Number);
+    const strip = () => root.all(by("class", "nudge")).map((n) => n.textContent);
+    expect(strip()).toEqual([]);
+    await tell("sopp-coverage", "412000,33,4");
+    expect(strip()).toEqual([]);
+    await tell("sopp-coverage", "412000,73,33");
+    expect(strip()).toEqual(["Her er 73 % av skogen i topp 25 % for Norge.Rangér lokaltBare topp 2 %"]);
+    // Right above «Beste flekker», where it shows on a phone too.
+    const pane = root.find(by("class", "pane")).children.map((n) => n.getAttribute("class"));
+    expect(pane.indexOf("nudge")).toBe(pane.indexOf("rows") - 1);
+    await press("Rangér lokalt");
+    expect(rule()[10]).toBe(1);
+    expect(strip()).toEqual(["Viser beste skog i utsnittet (ikke hele Norge).Hele Norge"]);
+    await press("Hele Norge");
+    expect(rule()[10]).toBe(0);
+    await press("Bare topp 2 %");
+    expect([rule()[0], rule()[9], rule()[10]]).toEqual([250, 4, 0]);
+    expect(strip()).toEqual([]);
+    await tell("sopp-coverage", "412000,1,0");
+    expect(strip()).toEqual(["Nesten ingen skog her når topp 25 % i Norge.Vis beste lokalt"]);
+    await tell("sopp-coverage", "");
+    expect(strip()).toEqual([]);
+  });
+
   test("the best species for a point can be pressed, and the point stays", async () => {
     const { root, fire, tell, view, html } = await mount(), count = manifest.species.length;
     await tell("sopp-pick", forest(count));
@@ -513,20 +538,24 @@ describe("domain compiled to wasm32", () => {
   test("the map filters exactly like the domain", () => {
     let different = 0, let_through = 0, n = 1;
     const next = (max) => ((n = (n * 48271) % 2147483647) % max);
-    for (let choice = 0; choice < 1200; choice++) {
-      // The island sends the national limits; those of the view are found on the map.
-      const inView = [6, 7, 8].map((i) => probe.probe_rule(choice, i));
+    const through = [0, 0, 0, 0, 0]; // by tier
+    // The island sends the national limits; those of the view are found on the map.
+    const inView = [0, 1, 2, 3].map((i) => probe.probe_floor(i));
+    expect(inView.slice(1)).toEqual([200, 221, 236]);
+    for (let choice = 0; choice < 1500; choice++) {
       const rule = ruleFor(Array.from({ length: 13 }, (_, i) => probe.probe_view_rule(choice, i)).join(","), inView);
       for (let k = 0; k < 60; k++) {
         const c = { habitat: 100 + next(156), moisture: next(4), broadleaf: next(256), mapped: next(4) > 0, spruce: next(256), pine: next(256), deciduous: next(256), flag: [0, 128, 255, 255][next(4)], trail: next(3) ? next(80) : next(256) };
         if (!c.mapped) c.spruce = c.pine = c.deciduous = 0; // as in the archive
         const core = probe.probe_admits(choice, (c.habitat | c.moisture << 8 | c.broadleaf << 16 | c.flag << 24) >>> 0, c.trail, (c.pine | c.deciduous << 8 | c.spruce << 16 | (c.mapped ? 255 : 0) << 24) >>> 0) === 1;
         if (rasters.admits(rule, c) !== core) different++;
-        if (core) let_through++;
+        if (core) { let_through++; through[choice % 5]++; }
       }
     }
     expect(different).toBe(0);
     expect(let_through).toBeGreaterThan(1000);
+    through.forEach((n, tier) => expect(n, `tier ${tier}`).toBeGreaterThan(tier === 4 ? 50 : 100));
+    for (let tier = 1; tier < 5; tier++) expect(through[tier]).toBeLessThan(through[tier - 1]);
   });
 
   test("the map draws with the domain's own colours", () => {
@@ -813,12 +842,12 @@ describe("the forest", () => {
 
   test("ranking within the view lets through the share it promises", async () => {
     const counts = new Array(256).fill(0).map((_, h) => (h >= 100 && h < 200 ? 10 : 0));
-    expect(rasters.floorsOf(counts)).toEqual([175, 190, 195]);
+    expect(rasters.floorsOf(counts)).toEqual([175, 190, 195, 198]);
     // Alta is poor for kantarell: hardly anything is in the national top 10 %, but a tenth of the view always is.
     const forest = await forestOn("kantarell"), { lat, lon, zoom } = at("Alta"), window = forest.window(zoom, viewOf({ lat, lon, zoom }));
     await forest.load(forest.drawnFrom(), forest.tilesIn(window));
-    const [t25, t10, t5] = forest.floors(window);
-    expect(t25 <= t10 && t10 <= t5 && t10 < 230).toBe(true);
+    const [t25, t10, t5, t2] = forest.floors(window);
+    expect(t25 <= t10 && t10 <= t5 && t5 <= t2 && t10 < 230).toBe(true);
     let inView = 0, best = 0;
     forest.eachRow(window, (tile, first, length) => {
       const site = forest.store.get(manifest.tiles.archives.meta, ...tile), worth = forest.store.get(forest.habitatOf(0), ...tile);
@@ -826,9 +855,63 @@ describe("the forest", () => {
     });
     expect(best / inView).toBeLessThanOrEqual(0.1);
     expect(best / inView).toBeGreaterThan(0.07);
-    expect(ruleFor("230,15,0,0,0,256,191,230,242,2,1", [1, 2, 3]).minHabitat).toBe(2);
+    expect(ruleFor("230,15,0,0,0,256,191,230,242,2,1", [1, 2, 3, 4]).minHabitat).toBe(2);
+    // The top 2 % has a limit, and the same three outlines as the others.
+    expect(ruleFor("250,15,0,0,0,256,191,230,242,4,1,0,0", [1, 2, 3, 4])).toMatchObject({ minHabitat: 4, floors: [1, 2, 3] });
+    expect(ruleFor("250,15,0,0,0,256,191,230,242,4,0,0,0", [1, 2, 3, 4])).toMatchObject({ minHabitat: 250, floors: [191, 230, 242] });
     expect(ruleFor("230,15,0,0,0,256,191,230,242,2,1", null).minHabitat).toBe(230);
-    expect(ruleFor("230,15,0,0,0,256,191,230,242,2,0", [1, 2, 3]).floors).toEqual([191, 230, 242]);
+    expect(ruleFor("230,15,0,0,0,256,191,230,242,2,0", [1, 2, 3, 4]).floors).toEqual([191, 230, 242]);
+  });
+
+  /** What the page tells the island about a view, as numbers. */
+  async function coverageOf(slug, name, rule) {
+    const forest = await forestOn(slug, rule), { lat, lon, zoom } = at(name), window = forest.window(zoom, viewOf({ lat, lon, zoom }));
+    await forest.load(forest.drawnFrom(), forest.tilesIn(window));
+    return { forest, window, text: forest.coverage(window) };
+  }
+
+  test("a view is measured against all of Norway, whatever the map is set to", async () => {
+    const seen = {};
+    for (const [slug, name] of [["kantarell", "Oslomarka"], ["svart_trompetsopp", "Kristiansand"], ["kantarell", "Alta"]]) {
+      const { forest, window, text } = await coverageOf(slug, name), [cells, top25, top5] = text.split(",").map(Number), channel = speciesAt(slug) % 4;
+      let count = 0, good = 0, best = 0;
+      forest.eachRow(window, (tile, first, length) => {
+        const site = forest.store.get(manifest.tiles.archives.meta, ...tile), worth = forest.store.get(forest.habitatOf(speciesAt(slug)), ...tile);
+        for (let i = first; site && worth && i < first + length; i++) if (site[i * 4 + 3]) { const h = worth[i * 4 + channel]; count++; if (h >= 191) good++; if (h >= 242) best++; }
+      });
+      expect([cells, top25, top5]).toEqual([count, Math.round((good / count) * 100), Math.round((best / count) * 100)]);
+      for (const rule of ["250,15,0,0,0,256,191,230,242,4,1,0,0", "242,15,0,0,1,256,191,230,242,3,0,0,0"]) expect((await coverageOf(slug, name, rule)).text).toBe(text);
+      seen[`${slug} ${name}`] = [top25, top5];
+    }
+    console.log(`in the top 25 and 5 %: ${JSON.stringify(seen)}`);
+    const [normal, crowded, sparse] = Object.values(seen);
+    expect(normal[0] >= 3 && normal[0] < 60 && normal[1] < 20).toBe(true);
+    expect(crowded[0] >= 60 && crowded[1] >= 20).toBe(true);
+    expect(sparse[0]).toBeLessThan(3);
+  });
+
+  test("a view with hardly any forest in it says nothing", async () => {
+    const forest = await forestOn("kantarell"), window = forest.window(10, viewOf({ lat: 58, lon: 4.6, zoom: 10 }));
+    await forest.load(forest.drawnFrom(), forest.tilesIn(window));
+    expect(forest.coverage(window)).toBe("");
+    const only = (n) => { forest.counts = () => new Array(256).fill(0).with(250, n); return forest.coverage(window); };
+    expect([only(199), only(200)]).toEqual(["", "200,100,100"]);
+  });
+
+  test("the top 2 % shows no forest below its limit, in Norway and in the view", async () => {
+    for (const relative of [0, 1]) {
+      const { forest, window } = await coverageOf("svart_trompetsopp", "Kristiansand"), floors = forest.floors(window), species = speciesAt("svart_trompetsopp");
+      const rule = ruleFor(`250,15,0,0,0,256,191,230,242,4,${relative},0,0`, floors), limit = relative ? floors[3] : 250;
+      forest.show({ ...forest.scene, rule });
+      let shown = 0, below = 0;
+      for (const tile of forest.tilesIn(window)) {
+        const values = forest.cells(...tile, "zones")?.values ?? []; // open sea has no tiles
+        const worth = forest.store.get(forest.habitatOf(species), ...tile);
+        for (let i = 0; i < values.length; i++) if (values[i] !== 0) { shown++; if (worth[i * 4 + (species % 4)] < limit || values[i] !== 0x01010101) below++; }
+      }
+      expect(shown).toBeGreaterThan(100);
+      expect(below).toBe(0);
+    }
   });
 
   test("blur spreads a cell evenly, and full lanes never spill over", () => {

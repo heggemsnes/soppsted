@@ -48,7 +48,7 @@ pub fn method_page(links: Links, r: Report, species: u64, cells: u64, canonical:
 
         heading("Hva «Topp 10 %» betyr", mut v)
         para("Topp 10 % er skog som er bedre enn 90 % av all norsk skog for arten du har valgt. Grensen er regnet ut fra alle de 107,75 millioner skogrutene i kartet, og hver rute teller etter hvor stort areal den dekker. Skog som er hogd de siste ti årene, trekker vi ned etterpå.", mut v)
-        para("Slår du på «Relativt», sammenligner kartet bare med skogen i utsnittet du ser på. Da får du alltid noe å gå etter, også der arten har det dårlig.", mut v)
+        para("Slår du på «Rangér lokalt», sammenligner kartet bare med skogen i utsnittet du ser på. Da får du alltid noe å gå etter, også der arten har det dårlig.", mut v)
         para("Sonene er myke omriss rundt flekker der en stor del av skogen når grensen. En enkelt god rute får ikke egen sone, men den er med i visningen «Rutenett». «Beste flekker» er de sterkeste sammenhengende områdene i utsnittet, minst 400 meter fra hverandre. Jo lenger ut du zoomer, desto grovere blir de.", mut v)
 
         heading("Hvor godt treffer den?", mut v)
